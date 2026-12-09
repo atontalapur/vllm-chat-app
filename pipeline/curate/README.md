@@ -10,7 +10,8 @@ make curate
 | Step | Module | State |
 |---|---|---|
 | Select failed traces | `select.py` | done (S3-1) |
-| Attach corrected targets | | S3-6 |
+| Attach corrected targets from the bank | `correct.py` | done (S3-6) |
+| Corrected targets from a teacher model | | S3-9 |
 | Quality filters | | S3-4 |
 | Near-duplicate removal | | S3-2 |
 | Contamination check against the eval set | | S3-3 |
@@ -52,6 +53,44 @@ The job prints its funnel:
 ```
 
 A trace with two reasons counts under both.
+
+## Corrections
+
+Training on a failed response would teach the failure, so each selected trace needs the
+answer it should have had. `correct.py` gets it from the prompt bank
+(`pipeline/bank/README.md`):
+
+1. Take the trace's prompt. Only single-question conversations are handled. A multi-turn
+   trace cannot match a bank item and waits for the teacher source (S3-9).
+2. Look it up in the bank, ignoring case and spacing. The item's `gold` is the target.
+3. Have the judge score `gold` against the item's own claims, once per fact. Gold that
+   fails is a broken bank item: the job reports it, writes no correction for its traces, and
+   exits 1.
+4. Have the judge score the trace's original response and store it in `traces.judge_score`.
+
+Rows land in `corrections` (`pipeline/db/migrations/0005_corrections.sql`) with
+`source = 'bank'` and `verified = true`. The curator can insert a correction and mark one
+verified. It cannot change a target or delete a row.
+
+```json
+{
+  "stage": "correct",
+  "verify": true,
+  "pending": 7,
+  "corrected": 7,
+  "verified": 7,
+  "no_bank_match": 0,
+  "skipped_bad_gold": 0
+}
+```
+
+The judge is the base model, pinned by name, the same ruler the eval uses
+(`JUDGE_URL`, `JUDGE_MODEL`, taken from `VLLM_BASE_URL` and `MODEL_ID`). So `make curate`
+needs the model server up.
+
+`CORRECT_VERIFY=off` skips steps 3 and 4 and stores corrections with `verified = false`.
+It exists so CI can check the database half without a model. Export takes verified rows
+only.
 
 ## Where it runs
 

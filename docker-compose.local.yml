@@ -28,3 +28,11 @@ services:
       VLLM_BASE_URL: ${VLLM_BASE_URL:-http://host.docker.internal:11434/v1}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+  # The judge follows the api to the local upstream.
+  pipeline:
+    environment:
+      JUDGE_URL: ${VLLM_BASE_URL:-http://host.docker.internal:11434/v1}
+      JUDGE_MODEL: ${LOCAL_MODEL_ID:-llama3.1:latest}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
