@@ -105,6 +105,29 @@ for forbidden in \
 done
 echo "ok   curator cannot rewrite, delete or invent a trace"
 
+# Quality filters (S3-4).
+admin <<'SQL'
+TRUNCATE corrections, failure_signals, traces;
+INSERT INTO traces (request_id, model, messages, response, finish_reason, curation_status) VALUES
+  ('sound',       'm', '[{"role":"user","content":"q"}]', 'an answer', 'stop',   'selected'),
+  ('cut',         'm', '[{"role":"user","content":"q"}]', 'half an',   'length', 'selected'),
+  ('dropped',     'm', '[{"role":"user","content":"q"}]', 'half',      NULL,     'selected'),
+  ('blank',       'm', '[{"role":"user","content":"q"}]', '   ',       NULL,     'selected'),
+  ('pasted',      'm', jsonb_build_array(jsonb_build_object('role','user','content', repeat('x', 5000))), 'ok', 'stop', 'selected'),
+  ('cut-unpicked','m', '[{"role":"user","content":"q"}]', 'half an',   'length', NULL);
+SQL
+out=$(run_job quality)
+expect "quality funnel" "$(echo "$out" | field "['by_reason']")" \
+  '{"empty_response": 1, "no_finish_reason": 1, "prompt_too_long": 1, "truncated": 1}'
+expect "quality keeps the sound trace" "$(echo "$out" | field "['kept']")" "1"
+expect "rejected rows carry their reason" \
+  "$(admin -c "SELECT string_agg(request_id || '=' || rejection_reason, ' ' ORDER BY request_id) FROM traces WHERE curation_status = 'rejected_quality'")" \
+  "blank=empty_response cut=truncated dropped=no_finish_reason pasted=prompt_too_long"
+expect "an unselected trace is not judged" \
+  "$(admin -c "SELECT curation_status IS NULL FROM traces WHERE request_id = 'cut-unpicked'")" "t"
+expect "a raised limit lets a long prompt through" \
+  "$(admin -c "UPDATE traces SET curation_status = 'selected', rejection_reason = NULL WHERE request_id = 'pasted'" >/dev/null; run_job quality -e CURATE_MAX_PROMPT_CHARS=6000 | field "['rejected']")" "0"
+
 # Corrections (S3-6). No model server here, so verification is off and the
 # rows must come out unverified. The judged path is covered by unit tests
 # with a stub judge.
