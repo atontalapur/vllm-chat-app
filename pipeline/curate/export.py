@@ -243,6 +243,9 @@ def write_dataset(
     staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=root))
     (staging / "train.jsonl").write_bytes(train_bytes)
     (staging / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    # mkdtemp makes the directory private to its creator. A dataset is read by
+    # later stages, which may run as another user.
+    staging.chmod(0o755)
     staging.rename(final)
     return manifest
 
