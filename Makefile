@@ -46,9 +46,10 @@ capture: bank-check ## Stage 1: replay the bank through the api and rate wrong a
 
 PIPELINE := $(COMPOSE) --profile pipeline run --rm pipeline python -m
 
-curate: ## Stage 2: select failed traces and attach corrected targets
+curate: ## Stage 2: select failed traces, filter them, attach corrected targets
 	$(COMPOSE) --profile pipeline build -q pipeline
 	$(PIPELINE) pipeline.curate.select
+	$(PIPELINE) pipeline.curate.quality
 	$(PIPELINE) pipeline.curate.correct
 
 test: ## Run every test suite

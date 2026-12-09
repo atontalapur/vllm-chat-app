@@ -192,6 +192,7 @@ services:
       CURATE_MAX_JUDGE_SCORE: "${CURATE_MAX_JUDGE_SCORE-1.0}"
       CURATE_REGENERATE_WINDOW_S: "${CURATE_REGENERATE_WINDOW_S-300}"
       CURATE_SIGNALS: "${CURATE_SIGNALS-thumbs_down}"
+      CURATE_MAX_PROMPT_CHARS: "${CURATE_MAX_PROMPT_CHARS-4000}"
       # Corrections are checked by the rubric judge: the base model, pinned by
       # name, the same ruler the eval uses. CORRECT_VERIFY=off stores them
       # unverified, which export refuses.

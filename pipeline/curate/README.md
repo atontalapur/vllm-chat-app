@@ -10,9 +10,9 @@ make curate
 | Step | Module | State |
 |---|---|---|
 | Select failed traces | `select.py` | done (S3-1) |
+| Quality filters | `quality.py` | done (S3-4) |
 | Attach corrected targets from the bank | `correct.py` | done (S3-6) |
 | Corrected targets from a teacher model | | S3-9 |
-| Quality filters | | S3-4 |
 | Near-duplicate removal | | S3-2 |
 | Contamination check against the eval set | | S3-3 |
 | PII scrub | | S3-7 |
@@ -53,6 +53,24 @@ The job prints its funnel:
 ```
 
 A trace with two reasons counts under both.
+
+## Quality filters
+
+Runs after selection and before corrections, so no judge call is spent on a trace that is
+about to be dropped. A selected trace is rejected when:
+
+| Reason | Applies when |
+|---|---|
+| `empty_response` | the model returned nothing |
+| `truncated` | generation stopped on `max_tokens` (`finish_reason: length`) |
+| `no_finish_reason` | the stream ended without one, which a connection lost mid-answer leaves behind |
+| `prompt_too_long` | the conversation is over `CURATE_MAX_PROMPT_CHARS` (default 4000) |
+
+For the first three, the likeliest reason the answer was rated bad is that it was cut off,
+not that the model was wrong. Correcting it would teach a fact the model may already have.
+
+Rejected traces get `curation_status = 'rejected_quality'` and the reason in
+`rejection_reason`. Nothing is deleted. The job prints counts per reason.
 
 ## Corrections
 
