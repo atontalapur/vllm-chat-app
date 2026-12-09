@@ -197,13 +197,14 @@ training run can name exactly which dataset it consumed.
 
 | ID | Story | Pts |
 |---|---|---|
-| 4.1 | MLflow service | 2 |
+| 4.1 | Run registry in Postgres (was: MLflow service, see the amendment) | 2 |
 | 4.2 | LoRA training entrypoint | 5 |
 | 4.3 | GPU handoff | 3 |
 | 4.4 | Run provenance logged | 2 |
 
-**4.1** *Acceptance:* MLflow in Compose, bound to `127.0.0.1` like Grafana, reachable over
-the existing SSH tunnel. `docs/commands.md` gains the tunnel line.
+**4.1** *Acceptance:* migration adds `datasets`, `adapters`, `training_runs`,
+`gate_decisions` and `promotions` tables to the existing Postgres. No new service. Every
+later mention of MLflow in this plan means these tables.
 
 **4.2** *Acceptance:* PEFT/TRL LoRA train against the curated JSONL, producing an adapter in
 a volume shared with the `vllm` service. Behind a Compose profile so a normal
@@ -214,9 +215,9 @@ produced. If serving must stop, the script stops it, trains, restarts, and waits
 health gate. Failure mid-train leaves the serving stack recoverable.
 
 **4.4** *Acceptance:* every run logs dataset hash, hyperparameters, base model, adapter
-path, and wall-clock plus GPU cost to MLflow. A run with no dataset hash is a failed run.
+path, and wall-clock plus GPU cost to the run registry. A run with no dataset hash is a failed run.
 
-**Sprint demo:** one adapter trained from real traces, its MLflow run open on screen.
+**Sprint demo:** one adapter trained from real traces, its `training_runs` row on screen.
 
 ---
 
@@ -275,7 +276,7 @@ alongside the main gate. A candidate that wins the target set but regresses here
 rejected. This is the catastrophic-forgetting guard, and it is the classic way this project
 fails, so it is pointed accordingly.
 
-**6.3** *Acceptance:* three end-to-end cycles completed, each recorded in MLflow, at least
+**6.3** *Acceptance:* three end-to-end cycles completed, each recorded in the run registry, at least
 one of them rejected by the gate.
 
 **6.4** *Acceptance:* thresholds adjusted based on observed results with the reasoning
@@ -283,9 +284,121 @@ recorded, and README updated with the captured metrics below.
 
 ---
 
+## Amendment, 2026-12-08: closing the gaps to a runnable loop
+
+The plan above was checked against a one-page brief for the finished project: six stages
+(capture, curate, train, gate, serve, observe), one `make` target per stage, and a proof
+on synthetic failures after each. Most of it was already planned. This section records
+what the brief adds, what it changes, and the calls made where it was silent.
+
+### Decisions
+
+| Topic | Decision | Why |
+|---|---|---|
+| Failure signals | Thumbs-down, upstream error or timeout, regenerated prompt, low logprob, low judge score | The first three are new. A request that fails upstream writes no trace today, so the loop cannot see it |
+| JSON schema failures | Out | The chat path has no structured output to validate |
+| Where signals live | `failure_signals` table in the existing Postgres, INSERT-only for the api role | Same store, same least-privilege rule as `traces` |
+| Corrected targets | A `corrections` table with a named source per row. `bank`: the hand-checked gold answer of a prompt-bank item. `teacher`: a stronger model through a paid API, off by default | Training on the failed response teaches the failure. `bank` is free and covers the synthetic loop. `teacher` covers real traffic and costs money, so each run needs an explicit yes |
+| Correction quality | A correction trains only if the judge passes it against the item's claims. A teacher answer with no claims to check is stored `unverified` and skipped | A wrong correction is worse than no example |
+| PII | Regex scrub before export: emails, phone numbers, card-like digit runs, IPs, key-shaped tokens. Counts logged per kind | Standard library, no model, runs on the box with no install |
+| Frozen held-out set | Split by a hash of the normalised prompt, so a prompt lands on the same side in every run. The held-out manifest is append-only and export refuses an overlap | "Never enters training" has to be enforced by code, not by care |
+| Near-duplicate removal | sentence-transformers on CPU, inside a `pipeline` job image behind a Compose profile | `pipeline/eval` stays standard library. Curation gets an image because embeddings need one |
+| Run tracking | Tables in Postgres, plus a JSON manifest written next to every dataset and adapter. Replaces MLflow (S4-1) | MLflow is a new service. The registry needs five tables, not a server |
+| Pipeline metrics | The api exports them, reading the registry through a `pipeline_reader` role that has SELECT on the registry tables and none on `traces` | Batch jobs cannot be scraped, and a Pushgateway is a new service. The api still cannot read a conversation back |
+| Training trigger | `make train` exits 0 with "below threshold" until `TRAIN_MIN_EXAMPLES` new examples are queued. A cron line is documented, no scheduler runs | Configurable threshold without an orchestrator |
+| GPU sharing | Stop serving, train, restart. Unchanged | Measured in S0-2: co-residency runs out of memory with 50 MiB free |
+| Gate | (a) failure-derived held-out set: bootstrap interval on the score difference excludes zero. (b) regression set: drop no larger than `GATE_REGRESSION_TOLERANCE`. `worldcup-v1` is scored and reported as a second target check under the same tolerance | (a) and (b) are the brief's two conditions. S6-2's retention set moves into Sprint 5 because the gate is not complete without it |
+| Rollback | `make rollback` flips the active adapter to the previous promotion. Both stay loaded (`--max-loras=2`) | One command, no restart |
+| Deleting data | Nothing in the pipeline deletes a dataset or an adapter | Versions are cheap. A deleted dataset makes a past number unreproducible |
+| Rate limiting | `POST /feedback` gets a per-key limit (10 per second, burst 20, in process). `/chat/stream` has none today and is flagged, not changed | New endpoints ship limited. The existing one is a separate decision |
+
+### New and changed stories
+
+| ID | Story | Pts | Stage |
+|---|---|---|---|
+| 1.5 | `failure_signals` table and api grant | 2 | Capture |
+| 1.6 | Record upstream errors and timeouts as signals, with counters | 3 | Capture |
+| 1.7 | `POST /feedback` thumbs-down, rate limited, with UI buttons | 3 | Capture |
+| 1.8 | Makefile and `make capture`: inject synthetic failures from the prompt bank (absorbs 6.1) | 3 | Capture |
+| 3.6 | Corrections: table, `bank` source, judge check | 5 | Curate |
+| 3.7 | PII scrub | 2 | Curate |
+| 3.8 | Frozen held-out split with overlap refusal | 3 | Curate |
+| 3.9 | `teacher` correction source, behind a flag | 3 | Curate |
+| 4.1 | Run registry in Postgres (replaces MLflow) | 2 | Train |
+| 4.5 | Threshold trigger in `make train` | 2 | Train |
+| 5.6 | Regression gate with tolerance (absorbs 6.2) | 5 | Gate |
+| 5.7 | Pipeline metrics from the registry, and the loop dashboard | 3 | Observe |
+| 6.5 | `make loop`, README architecture diagram, results from the recorded run | 3 | All |
+
+Unchanged stories keep their numbers and acceptance criteria. 3.1 gains the three new
+signals as selection inputs. 5.5's panels move into 5.7.
+
+**1.5** *Acceptance:* migration `0003` creates `failure_signals (id, request_id, kind,
+detail, created_at)` with `kind` checked against a fixed list. `api_writer` holds INSERT on
+it and nothing else. CI asserts the grant the same way it does for `traces`.
+
+**1.6** *Acceptance:* a 502, a mid-stream failure and a stream that ends on
+`finish_reason: length` each write one signal row. `failure_signals_total{kind}` is exported
+with every kind pre-declared at zero. The write is off the request path, same as traces.
+
+**1.7** *Acceptance:* `POST /feedback {request_id, rating}` behind the API key writes a
+`thumbs_down` signal. Requests over the limit get 429. The UI shows up and down buttons under
+each answer. A rating for an unknown `request_id` is stored anyway: the api cannot read
+`traces` to check, and curation drops orphans.
+
+**1.8** *Acceptance:* `pipeline/bank/worldcup-bank-v1.jsonl` holds prompts with gold answers
+and claims in the eval item schema, none within the contamination threshold of
+`worldcup-v1`. `make capture` replays the bank through the api and rates the answers the
+judge fails. The Makefile has a `help` target listing every stage.
+
+**3.6** *Acceptance:* `corrections (request_id, target, source, verified)` is filled from the
+bank for every selected trace whose prompt matches a bank item. A gold answer that fails its
+own claims under the judge is reported and skipped.
+
+**3.7** *Acceptance:* the scrub runs on prompt and target before export. A test plants one
+of each kind and asserts none survives. Per-kind counts appear in the funnel output.
+
+**3.8** *Acceptance:* `HOLDOUT_FRACTION` of curated prompts go to
+`data/holdout/failures-v1.jsonl`, chosen by hash. Re-running never moves a prompt between
+sides. Export exits non-zero if a training example's prompt hash is in the manifest, and a
+test plants one.
+
+**3.9** *Acceptance:* `CORRECTION_SOURCE=teacher` calls the configured API for selected
+traces with no bank match. The command prints the request count and an upper bound on tokens
+and stops for confirmation unless `--yes` is passed. Off by default.
+
+**4.5** *Acceptance:* `TRAIN_MIN_EXAMPLES` in `.env`. Below it, `make train` prints the
+queued count and exits 0 without touching the GPU. `--force` overrides.
+
+**5.6** *Acceptance:* a hand-checked general set under `pipeline/eval/` that the bank does
+not target. The gate scores candidate and current adapter on both sets with the Sprint 2
+runner and writes one `gate_decisions` row with both intervals and the reason. A candidate
+that wins (a) and loses (b) is rejected, and a test covers it.
+
+**5.7** *Acceptance:* gauges and counters for failure rate by kind, queued examples, training
+runs by outcome, eval score per adapter, promotions and rollbacks. A second provisioned
+dashboard, `loop.json`, validated in CI like `vllm.json`.
+
+**6.5** *Acceptance:* `make loop` runs every stage in order. The README carries the diagram,
+setup steps, and numbers copied from one recorded run with the command beside each.
+
+### What needs the box, and what does not
+
+Capture, curation, the registry, the gate arithmetic, promote and rollback state, and the
+dashboard are all built and proved on a laptop against the local overlay, with Ollama
+standing in for vLLM. Training, real eval scores, runtime adapter loading and every README
+number need the rented GPU. Those are batched into as few sessions as possible, each one
+agreed before it starts. The S2-4 baseline is still unmeasured and goes in the first.
+
+Turning on `--enable-lora` in `docker-compose.yml` changes the serving config and costs
+about 900 MiB of KV cache (S0-1). It lands in the repo with S5-1 and is applied on the box
+only with a yes.
+
+---
+
 ## Metrics captured from day one
 
-Recorded in MLflow per run, summarised in the README at the end:
+Recorded in the run registry per run, summarised in the README at the end:
 
 - fine-tune cycles run end to end
 - eval score delta, base model to best promoted adapter
