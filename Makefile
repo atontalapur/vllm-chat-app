@@ -53,6 +53,7 @@ curate: ## Stage 2: failed traces in, a versioned dataset and held-out set out
 	$(COMPOSE) --profile pipeline build -q pipeline
 	$(PIPELINE) pipeline.curate.select
 	$(PIPELINE) pipeline.curate.quality
+	$(PIPELINE) pipeline.curate.dedupe
 	$(PIPELINE) pipeline.curate.correct
 	$(PIPELINE) pipeline.curate.export
 

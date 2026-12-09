@@ -16,9 +16,19 @@ COPY pipeline/pyproject.toml pipeline/uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 ENV PATH="/app/.venv/bin:$PATH"
 
+# The embedding model, baked in at the pinned revision so a run needs no
+# network and cannot pick up a different model. Only embed.py is copied for
+# this step, so editing any other file does not download it again.
+ENV HF_HOME=/opt/hf
+COPY pipeline/curate/embed.py /tmp/embed.py
+RUN python /tmp/embed.py && chmod -R a+rX /opt/hf && rm /tmp/embed.py
+ENV HF_HUB_OFFLINE=1
+
 COPY pipeline ./pipeline
 
-RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
+# No chown of /app: nothing writes there, and a recursive chown would copy
+# the whole virtualenv, torch included, into a second layer.
+RUN useradd -m -u 1000 appuser
 USER appuser
 
 # A job image has no default job. Name one.
