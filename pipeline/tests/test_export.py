@@ -56,6 +56,14 @@ def test_first_export_writes_a_hashed_dataset_and_a_holdout_file(tmp_path: Path)
     assert manifest["holdout"]["items"] == report["new_holdout_items"]
 
 
+def test_a_dataset_is_readable_by_other_users(tmp_path: Path) -> None:
+    """Later stages may run under another uid. mkdtemp's default is 0700."""
+    _, report = ex.export(rows_for(40), BANK, tmp_path, 0.25, T0)
+
+    mode = (tmp_path / "datasets" / report["dataset"]).stat().st_mode & 0o777
+    assert mode == 0o755
+
+
 def test_training_examples_are_chat_pairs_with_the_corrected_target(tmp_path: Path) -> None:
     _, report = ex.export(rows_for(40), BANK, tmp_path, 0.0, T0)
 

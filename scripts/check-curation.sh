@@ -20,7 +20,10 @@ as_curator() {
 run_job() {
   module="$1"
   shift
-  $COMPOSE --profile pipeline run --rm -T "$@" pipeline python -m "pipeline.curate.$module"
+  # As the calling user, like `make curate`, so files a job writes to a
+  # mounted directory can be read and removed by this script.
+  $COMPOSE --profile pipeline run --rm -T --user "$(id -u):$(id -g)" "$@" pipeline \
+    python -m "pipeline.curate.$module"
 }
 job() { run_job select "$@"; }
 field() { python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps(d$1, sort_keys=True))"; }
