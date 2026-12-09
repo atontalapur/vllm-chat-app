@@ -158,6 +158,23 @@ jobs:
           # Reading back is a privilege it must NOT have.
           ! docker compose run --rm --entrypoint psql -e PGPASSWORD=ci-validation-only db-migrate \
             "postgresql://api_writer@postgres:5432/traces" -c "SELECT * FROM traces"
+          # failure_signals follows the same rule: INSERT and nothing else.
+          test "$(q "SELECT string_agg(DISTINCT privilege_type, ',' ORDER BY privilege_type)
+                     FROM information_schema.table_privileges
+                     WHERE grantee = 'api_writer' AND table_name = 'failure_signals'")" = "INSERT"
+          w() {
+            docker compose run --rm --entrypoint psql -e PGPASSWORD=ci-validation-only db-migrate \
+              "postgresql://api_writer@postgres:5432/traces" -v ON_ERROR_STOP=1 -c "$1"
+          }
+          # The writer's own statement shape: a repeat of the same signal is a
+          # no-op, so exactly one row exists after two inserts.
+          w "INSERT INTO failure_signals (request_id, kind) VALUES ('ci-1', 'thumbs_down') ON CONFLICT DO NOTHING"
+          w "INSERT INTO failure_signals (request_id, kind) VALUES ('ci-1', 'thumbs_down') ON CONFLICT DO NOTHING"
+          test "$(q "SELECT count(*) FROM failure_signals")" = "1"
+          # A kind outside the list must fail the insert, and the role must
+          # not be able to read signals back.
+          ! w "INSERT INTO failure_signals (request_id, kind) VALUES ('ci-1', 'made_up')"
+          ! w "SELECT * FROM failure_signals"
           # Second run must be a no-op: exits 0 and records nothing new.
           before=$(q 'SELECT count(*) FROM schema_migrations')
           docker compose up --exit-code-from db-migrate db-migrate
@@ -165,11 +182,11 @@ jobs:
           test "$before" = "$after"
           # A broken file must exit non-zero, roll back its DDL, and record nothing.
           mkdir -p bad && cp pipeline/db/migrations/*.sql bad/
-          echo 'CREATE TABLE half (x int); SELECT 1/0;' > bad/0003_bad.sql
+          echo 'CREATE TABLE half (x int); SELECT 1/0;' > bad/9999_bad.sql
           ! docker compose run --rm -e MIGRATIONS_DIR=/bad -v "$PWD/bad:/bad:ro" db-migrate
           test "$(q 'SELECT count(*) FROM schema_migrations')" = "$after"
           test -z "$(q "SELECT to_regclass('half')")"
           # An edited applied file must be refused: applied migrations are immutable.
-          rm bad/0003_bad.sql && echo '-- edited after apply' >> bad/0001_traces.sql
+          rm bad/9999_bad.sql && echo '-- edited after apply' >> bad/0001_traces.sql
           ! docker compose run --rm -e MIGRATIONS_DIR=/bad -v "$PWD/bad:/bad:ro" db-migrate
           docker compose down -v
