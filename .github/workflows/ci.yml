@@ -33,6 +33,11 @@ jobs:
       - name: Validate eval set
         run: python3 pipeline/eval/validate.py pipeline/eval/worldcup-v1.jsonl
 
+      # The bank supplies training targets, so a malformed fact or a prompt
+      # that copies the eval set has to fail here, not after a fine-tune.
+      - name: Validate prompt bank
+        run: python3 pipeline/bank/bank.py pipeline/bank/worldcup-bank-v1.jsonl --eval-set pipeline/eval/worldcup-v1.jsonl
+
       # Grafana silently provisions a dashboard with broken JSON as "no
       # dashboard at all", which on a demo box is discovered at the worst
       # possible moment. The metric names the panels query are checked

@@ -20,3 +20,7 @@ docs/jira/.keys.json
 
 # Generated demo media (video takes, stills) — regenerate with scripts/s0-2-cut.sh
 brag-output/
+
+# Pipeline outputs: capture runs, curated datasets, adapters. Versioned by
+# manifest, not by git.
+data/
