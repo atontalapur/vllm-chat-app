@@ -1,0 +1,12 @@
+# Dependencies of the pipeline job image (pipeline/Dockerfile): curation now,
+# training later. pipeline/eval, pipeline/bank and pipeline/capture stay
+# standard library only and never import anything listed here, because they
+# run on the box inside the api image with no install step.
+[project]
+name = "vllm-chat-pipeline"
+version = "0.1.0"
+description = "Batch jobs of the fine-tuning loop"
+requires-python = ">=3.12"
+dependencies = [
+    "psycopg[binary]>=3.2",
+]

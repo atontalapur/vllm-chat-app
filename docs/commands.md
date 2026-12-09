@@ -134,6 +134,7 @@ sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 16)|" .env
 # Password for the api's INSERT-only trace-writing role. db-migrate refuses to
 # run without it, which keeps api down, so generate it before the first start.
 sed -i "s|^API_DB_PASSWORD=.*|API_DB_PASSWORD=$(openssl rand -hex 16)|" .env
+sed -i "s|^CURATOR_DB_PASSWORD=.*|CURATOR_DB_PASSWORD=$(openssl rand -hex 16)|" .env
 sed -i "s|^GF_SECURITY_ADMIN_PASSWORD=.*|GF_SECURITY_ADMIN_PASSWORD=$(openssl rand -hex 16)|" .env
 
 grep -E '^(API_KEY|GF_SECURITY_ADMIN_PASSWORD)=' .env      # save the Grafana password
@@ -304,7 +305,7 @@ If no queue forms, raise `--concurrency` or lower `VLLM_MAX_NUM_SEQS` in `.env` 
 | Dashboard panels empty | no traffic in the last minute, or wrong time range | send a chat message; set range to Last 15 minutes |
 | Trace panels flat at zero | api not connected to the store | `docker compose logs api \| grep "trace store"` |
 | `permission denied for table traces` | querying as `api_writer`, which may only INSERT | query as `-U traces`, the owner |
-| db-migrate exits 1 on a fresh box | `API_DB_PASSWORD` unset in `.env` | `openssl rand -hex 16`, add it, `docker compose up -d` |
+| db-migrate exits 1 on a fresh box | `API_DB_PASSWORD` or `CURATOR_DB_PASSWORD` unset in `.env` | `openssl rand -hex 16`, add it, `docker compose up -d` |
 | UI shows a 502 banner | vLLM down or still loading | `docker compose ps`, then `logs -f vllm` |
 | Chat page dead in browser | tunnel tab closed | reopen the `-L` ssh command |
 
@@ -396,6 +397,7 @@ them with `LOCAL=1` to run against the no-GPU overlay, where Ollama stands in fo
 make up                      # start the stack and wait for the api to be healthy
 make capture                 # stage 1: replay the prompt bank, rate wrong answers down
 CAPTURE_LIMIT=12 make capture   # only the first 12 prompts
+make curate                  # stage 2: select failed traces, print the funnel
 ```
 
 `make capture` is the synthetic user. It sends each prompt in
