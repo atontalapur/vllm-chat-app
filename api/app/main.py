@@ -8,6 +8,7 @@ the path means those concerns are always exercised.
 Route auth is deliberately per-route, not global:
 
     /chat/stream   X-API-Key required
+    /feedback      X-API-Key required, rate limited per key
     /health        open — the Compose healthcheck has no key
     /metrics       open — Prometheus has no key
 """
@@ -16,15 +17,18 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Annotated
 
-from fastapi import FastAPI, Request, Response, status
+from fastapi import FastAPI, Header, Request, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from app.auth import RequireApiKey
 from app.config import settings
 from app.logging import logger
-from app.schemas import ChatRequest, ErrorBody
+from app.metrics import FEEDBACK, FEEDBACK_RATE_LIMITED
+from app.ratelimit import RateLimiter
+from app.schemas import ChatRequest, ErrorBody, FeedbackAccepted, FeedbackRequest
 from app.trace_store import TraceStore
 from app.tracing import FailureSignal, StreamAccumulator
 from app.vllm_client import UpstreamError, stream_chat
@@ -35,6 +39,12 @@ trace_store = TraceStore(
     dsn=settings.trace_db_url,
     queue_size=settings.trace_queue_size,
     write_timeout_s=settings.trace_write_timeout_s,
+)
+
+# Module-level for the same reason as the store: tests swap it for one with a
+# controllable clock.
+feedback_limiter = RateLimiter(
+    rate_per_s=settings.feedback_rate_per_s, burst=settings.feedback_burst
 )
 
 
@@ -239,4 +249,56 @@ async def chat_stream(req: ChatRequest, request: Request) -> Response:
             # and defeat streaming.
             "X-Accel-Buffering": "no",
         },
+    )
+
+
+@app.post(
+    "/feedback",
+    dependencies=[RequireApiKey],
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=FeedbackAccepted,
+    responses={
+        401: {"model": ErrorBody, "description": "Missing or invalid API key"},
+        429: {"model": ErrorBody, "description": "Too many ratings for this key"},
+    },
+    tags=["chat"],
+)
+async def feedback(
+    req: FeedbackRequest,
+    request: Request,
+    x_api_key: Annotated[str, Header()],
+) -> Response:
+    """Rate one answer. A thumbs-down becomes a failure signal for curation.
+
+    202, not 200: the row is queued for the trace writer and may still be
+    dropped if the store is down, the same trade every other write here makes.
+
+    The `request_id` is not checked against `traces`. The api's database role
+    cannot read that table, on purpose, so a rating for an unknown or dropped
+    trace is stored and curation discards it at the join.
+
+    A thumbs-up is counted and not stored. `failure_signals` holds reasons to
+    doubt an answer, and the absence of a row already means there are none.
+    """
+    # RequireApiKey has already run, so the header is present and valid. The
+    # limiter runs after auth so a caller with no key cannot spend the budget
+    # of the one that has it.
+    wait_s = feedback_limiter.check(x_api_key)
+    if wait_s > 0:
+        FEEDBACK_RATE_LIMITED.inc()
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            headers={"Retry-After": RateLimiter.retry_after_header(wait_s)},
+            content=ErrorBody(
+                error="rate_limited",
+                detail="too many ratings, slow down",
+                request_id=request.state.request_id,
+            ).model_dump(),
+        )
+
+    FEEDBACK.labels(rating=req.rating).inc()
+    if req.rating == "down":
+        _signal(str(req.request_id), "thumbs_down")
+    return JSONResponse(
+        status_code=status.HTTP_202_ACCEPTED, content=FeedbackAccepted().model_dump()
     )

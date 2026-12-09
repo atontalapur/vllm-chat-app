@@ -89,7 +89,7 @@ and kind:
 
 | Kind | Meaning | Written by |
 |---|---|---|
-| `thumbs_down` | The user rated the answer down | S1-7 |
+| `thumbs_down` | The user rated the answer down in the UI | `POST /feedback`, since S1-7 |
 | `upstream_error` | The model server refused, could not be reached, or sent nothing. Connect timeouts included. The user got a 502 | the api, since S1-6 |
 | `stream_interrupted` | The upstream connection dropped after tokens were sent. The partial trace is still written | the api, since S1-6 |
 | `truncated` | Generation ended on `finish_reason: length`. The trace is still written | the api, since S1-6 |
@@ -99,7 +99,23 @@ for them too: a failed request is never made slower or more broken by recording 
 failed. `failure_signals_total{kind}` counts each one when the api observes it, before the
 queue, so the failure rate stays visible while the store is down. Whether the row was then
 stored shows on the same `trace_write_failures_total` and `trace_drops_total` counters as
-traces. `thumbs_down` has no writer until S1-7.
+traces.
+
+### Ratings
+
+`POST /feedback` takes `{"request_id": "<X-Request-ID of the answer>", "rating": "up" | "down"}`
+behind the API key and answers 202. A thumbs-down is queued as a signal. A thumbs-up is
+counted on `feedback_total{rating="up"}` and not stored. The UI shows both buttons under
+each answer and locks them once the api has accepted a rating.
+
+The `request_id` is not checked against `traces`, because `api_writer` cannot read that
+table. A rating for a trace that was dropped is stored and falls out at curation's join.
+
+**Rate limit.** 10 ratings per second per API key, burst 20, then 429 with `Retry-After`.
+Set with `FEEDBACK_RATE_PER_S` and `FEEDBACK_BURST`. The counter is in the api process
+(`api/app/ratelimit.py`), so it resets on restart and would not be shared across replicas.
+This stack has one key and one api process, which makes the limit global in practice.
+`/chat/stream` has no rate limit; vLLM's own queue is the only bound on it.
 
 `request_id` is not a foreign key. A 502 leaves a signal and no trace, and a rating can
 arrive for a trace that was dropped. Curation joins the two tables and discards orphans.

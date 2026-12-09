@@ -61,3 +61,75 @@ def test_error_message_survives_a_non_json_body() -> None:
     message = app._describe_error(response)
 
     assert "500" in message
+
+
+def test_bookkeeping_is_stripped_before_sending() -> None:
+    """The api rejects nothing extra today, but request ids and ratings are
+    the UI's own state and have no business in a prompt."""
+    import app
+
+    sent = app.wire_messages(
+        [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "hello", "request_id": "r-1", "feedback": 0},
+        ]
+    )
+
+    assert sent == [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "hello"},
+    ]
+
+
+def test_stream_reply_reports_the_request_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app
+
+    response = Mock()
+    response.status_code = 200
+    response.headers = {"X-Request-ID": "r-42"}
+    response.iter_lines.return_value = [
+        b'data: {"choices":[{"delta":{"content":"hi"}}]}',
+        b"data: [DONE]",
+    ]
+    monkeypatch.setattr(app.requests, "post", Mock(return_value=response))
+    meta: dict[str, str] = {}
+
+    tokens = list(app.stream_reply([{"role": "user", "content": "x"}], meta))
+
+    assert tokens == ["hi"]
+    assert meta == {"request_id": "r-42"}
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [(202, None), (429, "Too many ratings"), (401, "not saved")],
+)
+def test_send_feedback_maps_every_outcome(
+    monkeypatch: pytest.MonkeyPatch, status: int, expected: str | None
+) -> None:
+    import app
+
+    response = Mock()
+    response.status_code = status
+    response.json.return_value = {"detail": "nope"}
+    post = Mock(return_value=response)
+    monkeypatch.setattr(app.requests, "post", post)
+
+    result = app.send_feedback("r-1", "down")
+
+    assert post.call_args.kwargs["json"] == {"request_id": "r-1", "rating": "down"}
+    if expected is None:
+        assert result is None
+    else:
+        assert result is not None and expected in result
+
+
+def test_send_feedback_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rating that cannot be sent must not break the conversation."""
+    import app
+
+    monkeypatch.setattr(
+        app.requests, "post", Mock(side_effect=app.requests.exceptions.ConnectionError())
+    )
+
+    assert "not responding" in (app.send_feedback("r-1", "down") or "")
