@@ -13,7 +13,7 @@ make curate
 | Quality filters | `quality.py` | done (S3-4) |
 | Attach corrected targets from the bank | `correct.py` | done (S3-6) |
 | Corrected targets from a teacher model | | S3-9 |
-| Near-duplicate removal | | S3-2 |
+| Near-duplicate removal | `dedupe.py`, `embed.py` | done (S3-2) |
 | Contamination check against the eval set | | S3-3 |
 | PII scrub | `pii.py` | done (S3-7) |
 | Held-out split | `split.py` | done (S3-8) |
@@ -71,6 +71,48 @@ not that the model was wrong. Correcting it would teach a fact the model may alr
 
 Rejected traces get `curation_status = 'rejected_quality'` and the reason in
 `rejection_reason`. Nothing is deleted. The job prints counts per reason.
+
+## Near-duplicates
+
+Runs after the quality filters and before corrections. A selected trace is dropped when its
+prompt is almost the same text as an older selected trace (`near_trace`), a prompt in the
+latest dataset (`near_exported`), or a prompt in the held-out set (`near_held_out`). The
+last one protects the gate: a training prompt that lightly rewords a held-out prompt would
+turn the held-out score into a memory test.
+
+Two prompts are near-duplicates when either holds:
+
+1. they are the same text once case, punctuation and spacing are removed
+2. their embeddings have cosine similarity of at least `CURATE_DUPLICATE_SIMILARITY`
+   (default 0.93) and they name the same numbers
+
+Embeddings are `sentence-transformers/all-MiniLM-L6-v2`, pinned to a commit in `embed.py`,
+baked into the image, and run on the CPU. The image installs CPU-only torch on x86 Linux and
+its compose service reserves no GPU. `HF_HUB_OFFLINE=1` is set, so a run downloads nothing.
+
+The numbers below were measured with that model on the prompt bank, and they are why the
+rule has two parts and the threshold is where it is:
+
+| Pair | Cosine |
+|---|---|
+| "Who won the 2021 T20 World Cup final, and by what margin?" and the same about 2022 | 0.947 |
+| "Who won the 1983 World Cup final?" and "hey, who won the 1983 World Cup final??" | 0.961 |
+| same, and "Which team won the final of the 1983 World Cup?" | 0.970 |
+| same, without the question mark | 0.906 |
+| closest two deliberately different phrasings of one bank fact | 0.928 |
+
+The first row is two different facts scoring as high as a true repeat, so similarity alone
+cannot decide and the numbers must match. The last row sets the floor: the held-out split
+needs a fact to keep several phrasings, so the threshold sits just above it. The fourth row
+is why rule 1 exists. Stripping punctuation before embedding was tried and made distinct
+phrasings score higher (0.963) than real rewordings (0.912).
+
+What this does not do: recognise a paraphrase. "Tell me the winner of the 1983 cricket world
+cup" scores 0.772 against the first question and is kept as a separate example. That is
+intended. It is a different way of asking, and the model should answer both.
+
+The oldest trace of a group is kept. The rest get `curation_status = 'rejected_duplicate'`
+and what they resembled in `rejection_reason`.
 
 ## Corrections
 

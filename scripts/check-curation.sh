@@ -128,6 +128,31 @@ expect "an unselected trace is not judged" \
 expect "a raised limit lets a long prompt through" \
   "$(admin -c "UPDATE traces SET curation_status = 'selected', rejection_reason = NULL WHERE request_id = 'pasted'" >/dev/null; run_job quality -e CURATE_MAX_PROMPT_CHARS=6000 | field "['rejected']")" "0"
 
+# Near-duplicates (S3-2). The real embedding model, on the image's CPU.
+dup_dir=$(mktemp -d)
+chmod 777 "$dup_dir"
+trap 'rm -rf "$dup_dir"' EXIT
+mkdir -p "$dup_dir/holdout"
+echo '{"id": "held-1", "prompt": "Who took the most wickets at the 2023 Cricket World Cup?", "gold": "g"}' \
+  > "$dup_dir/holdout/failures-v1.jsonl"
+admin <<'SQL'
+TRUNCATE corrections, failure_signals, traces;
+INSERT INTO traces (request_id, model, messages, response, finish_reason, curation_status, created_at) VALUES
+  ('first',     'm', '[{"role":"user","content":"Who won the 1983 World Cup final?"}]', 'x', 'stop', 'selected', now() - interval '6 minutes'),
+  ('reworded',  'm', '[{"role":"user","content":"hey, who won the 1983 World Cup final??"}]', 'x', 'stop', 'selected', now() - interval '5 minutes'),
+  ('reordered', 'm', '[{"role":"user","content":"Which team won the final of the 1983 World Cup?"}]', 'x', 'stop', 'selected', now() - interval '4 minutes'),
+  ('next-cup',  'm', '[{"role":"user","content":"Who won the 1987 World Cup final?"}]', 'x', 'stop', 'selected', now() - interval '3 minutes'),
+  ('held',      'm', '[{"role":"user","content":"Who took the most wickets at the 2023 Cricket World Cup"}]', 'x', 'stop', 'selected', now() - interval '2 minutes'),
+  ('unrelated', 'm', '[{"role":"user","content":"Where was the 2011 World Cup final played?"}]', 'x', 'stop', 'selected', now());
+SQL
+out=$(run_job dedupe -v "$dup_dir:/data")
+expect "embeddings run on the cpu" "$(echo "$out" | field "['device']")" '"cpu"'
+expect "dedupe funnel" "$(echo "$out" | field "['by_reason']")" '{"near_held_out": 1, "near_trace": 2}'
+expect "rewordings collapse onto the oldest, another year does not" \
+  "$(admin -c "SELECT string_agg(request_id || '=' || COALESCE(rejection_reason, 'kept'), ' ' ORDER BY request_id) FROM traces")" \
+  "first=kept held=near_held_out:held-1 next-cup=kept reordered=near_trace:first reworded=near_trace:first unrelated=kept"
+expect "a second run finds nothing more" "$(run_job dedupe -v "$dup_dir:/data" | field "['rejected']")" "0"
+
 # Corrections (S3-6). No model server here, so verification is off and the
 # rows must come out unverified. The judged path is covered by unit tests
 # with a stub judge.
@@ -166,7 +191,7 @@ echo "ok   curator can verify a correction but not rewrite or delete one"
 # here to verify them. Files go to a throwaway directory, never ./data.
 out_dir=$(mktemp -d)
 chmod 777 "$out_dir"
-trap 'rm -rf "$out_dir"' EXIT
+trap 'rm -rf "$dup_dir" "$out_dir"' EXIT
 admin <<'SQL'
 TRUNCATE corrections, failure_signals, traces;
 INSERT INTO traces (request_id, model, messages, response, finish_reason, curation_status, created_at) VALUES
