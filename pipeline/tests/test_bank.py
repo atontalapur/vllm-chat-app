@@ -1,0 +1,101 @@
+"""The prompt bank loads, validates, and keeps its distance from the eval set."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from pipeline.bank import bank  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+BANK = ROOT / "pipeline/bank/worldcup-bank-v1.jsonl"
+EVAL_SET = ROOT / "pipeline/eval/worldcup-v1.jsonl"
+
+
+def fact(**overrides: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "id": "wb-001",
+        "prompts": ["Who won the 1979 final?", "Which side took the 1979 title?"],
+        "must_include": ["West Indies"],
+        "must_not_include": [],
+        "judge": {"must_state": ["West Indies won"], "must_not_claim": []},
+        "gold": "West Indies won the 1979 final.",
+        "notes": "test",
+    }
+    return {**base, **overrides}
+
+
+def write(tmp_path: Path, *facts: dict[str, Any]) -> Path:
+    path = tmp_path / "bank.jsonl"
+    path.write_text("".join(json.dumps(f) + "\n" for f in facts))
+    return path
+
+
+def test_the_checked_in_bank_is_valid_and_clear_of_the_eval_set() -> None:
+    assert bank.validate(BANK, EVAL_SET) == []
+
+
+def test_each_prompt_becomes_an_eval_schema_item() -> None:
+    items = bank.expand(fact())
+
+    assert [i["id"] for i in items] == ["wb-001-a", "wb-001-b"]
+    assert items[1]["prompt"] == "Which side took the 1979 title?"
+    assert items[0]["gold"] == items[1]["gold"]
+    assert bank.fact_id("wb-001-b") == "wb-001"
+
+
+def test_load_refuses_a_bank_with_errors(tmp_path: Path) -> None:
+    """A bank that half loads would quietly shrink the training set."""
+    path = write(tmp_path, fact(gold="Australia won."))
+
+    with pytest.raises(bank.BankError, match="must_include"):
+        bank.load(path)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({"prompts": ["only one"]}, "prompts must be"),
+        ({"prompts": ["Who won the 1979 final?", "who won the 1979 final"]}, "repeats"),
+        ({"extra": 1}, "fields must be exactly"),
+    ],
+)
+def test_validate_rejects(tmp_path: Path, overrides: dict[str, Any], expected: str) -> None:
+    errors = bank.validate(write(tmp_path, fact(**overrides)))
+
+    assert any(expected in e for e in errors), errors
+
+
+def test_duplicate_fact_ids_are_rejected(tmp_path: Path) -> None:
+    second = fact(prompts=["Name the 1979 champions.", "Champions in 1979?"])
+
+    assert any("duplicate id" in e for e in bank.validate(write(tmp_path, fact(), second)))
+
+
+def test_a_prompt_copied_from_the_eval_set_is_refused(tmp_path: Path) -> None:
+    """The planted copy: the eval prompt with a word changed."""
+    eval_set = tmp_path / "eval.jsonl"
+    eval_set.write_text(
+        json.dumps({"id": "wc-001", "prompt": "Who won the 1979 final, and by what margin?"}) + "\n"
+    )
+    copied = fact(prompts=["Who won the 1979 final, and by which margin?", "Champions in 1979?"])
+
+    errors = bank.validate(write(tmp_path, copied), eval_set)
+
+    assert any("wb-001-a overlaps eval item wc-001" in e for e in errors), errors
+
+
+def test_the_same_question_about_another_year_is_a_different_question() -> None:
+    """Otherwise every "who won the <year> final" in the bank would count as a
+    copy of every one in the eval set."""
+    a = "Who won the 2005 Women's World Cup final, and by what margin?"
+    b = "Who won the 2017 Women's World Cup final, and by what margin?"
+
+    assert bank.overlap(a, b) == 0.0
+    assert bank.overlap(a, a) == 1.0

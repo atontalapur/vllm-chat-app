@@ -386,3 +386,29 @@ git push -u origin feat/some-change
 gh pr create --fill
 gh pr checks                           # CI status
 ```
+
+## Pipeline stages
+
+One `make` target per stage of the fine-tuning loop. `make help` lists them. Prefix any of
+them with `LOCAL=1` to run against the no-GPU overlay, where Ollama stands in for vLLM.
+
+```bash
+make up                      # start the stack and wait for the api to be healthy
+make capture                 # stage 1: replay the prompt bank, rate wrong answers down
+CAPTURE_LIMIT=12 make capture   # only the first 12 prompts
+```
+
+`make capture` is the synthetic user. It sends each prompt in
+`pipeline/bank/worldcup-bank-v1.jsonl` through `/chat/stream`, has the rubric judge score
+the answer against the bank item's claims, and posts a thumbs-down to `/feedback` for every
+miss. Per-prompt outcomes land in `data/capture/last-run.json`. See
+[pipeline/bank/README.md](../pipeline/bank/README.md).
+
+Check what it left behind:
+
+```bash
+docker compose run --rm --entrypoint psql db-migrate -c \
+  "SELECT count(*) AS traces, count(s.id) AS thumbs_down
+   FROM traces t LEFT JOIN failure_signals s
+     ON s.request_id = t.request_id AND s.kind = 'thumbs_down'"
+```
