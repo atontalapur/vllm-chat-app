@@ -115,6 +115,10 @@ jobs:
       - name: Build ui image
         run: docker build ./ui
 
+      # Built from the repo root: the job image copies the pipeline package.
+      - name: Build pipeline image
+        run: docker build -f pipeline/Dockerfile .
+
   compose-validate:
     runs-on: ubuntu-latest
     steps:
@@ -135,6 +139,7 @@ jobs:
             echo "GF_SECURITY_ADMIN_PASSWORD=ci-validation-only"
             echo "POSTGRES_PASSWORD=ci-validation-only"
             echo "API_DB_PASSWORD=ci-validation-only"
+            echo "CURATOR_DB_PASSWORD=ci-validation-only"
           } >> .env
           docker compose config --quiet
           docker compose -f docker-compose.yml -f docker-compose.local.yml config --quiet
@@ -180,6 +185,10 @@ jobs:
           # not be able to read signals back.
           ! w "INSERT INTO failure_signals (request_id, kind) VALUES ('ci-1', 'made_up')"
           ! w "SELECT * FROM failure_signals"
+          # Curation's selection is one SQL statement, so it is run for real
+          # against the migrated schema, as the curator role. The script
+          # empties traces and failure_signals before and after.
+          CURATOR_DB_PASSWORD=ci-validation-only scripts/check-curation.sh
           # Second run must be a no-op: exits 0 and records nothing new.
           before=$(q 'SELECT count(*) FROM schema_migrations')
           docker compose up --exit-code-from db-migrate db-migrate

@@ -97,6 +97,7 @@ cp .env.example .env
 sed -i "s|^API_KEY=.*|API_KEY=$(openssl rand -hex 32)|" .env
 sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 16)|" .env
 sed -i "s|^API_DB_PASSWORD=.*|API_DB_PASSWORD=$(openssl rand -hex 16)|" .env
+sed -i "s|^CURATOR_DB_PASSWORD=.*|CURATOR_DB_PASSWORD=$(openssl rand -hex 16)|" .env
 sed -i "s|^GF_SECURITY_ADMIN_PASSWORD=.*|GF_SECURITY_ADMIN_PASSWORD=$(openssl rand -hex 16)|" .env
 
 docker compose up -d --build
@@ -292,7 +293,7 @@ publishing it would be the same problem behind a nicer interface.
 `ui` and `grafana` bind to `127.0.0.1` only. Everything is reached over an SSH tunnel.
 
 `.env` is gitignored and never committed. `.env.example` ships with `API_KEY`,
-`POSTGRES_PASSWORD`, `API_DB_PASSWORD` and `GF_SECURITY_ADMIN_PASSWORD` empty, and compose uses `${VAR:?}` so an empty value stops
+`POSTGRES_PASSWORD`, `API_DB_PASSWORD`, `CURATOR_DB_PASSWORD` and `GF_SECURITY_ADMIN_PASSWORD` empty, and compose uses `${VAR:?}` so an empty value stops
 startup with a readable message instead of booting a stack with no password. That guard
 is also why CI supplies throwaway values for its compose validation job.
 
