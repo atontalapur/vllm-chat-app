@@ -26,7 +26,7 @@ from app.config import settings
 from app.logging import logger
 from app.schemas import ChatRequest, ErrorBody
 from app.trace_store import TraceStore
-from app.tracing import StreamAccumulator
+from app.tracing import FailureSignal, StreamAccumulator
 from app.vllm_client import UpstreamError, stream_chat
 
 # Module-level so tests can substitute it. start() decides whether it does
@@ -96,6 +96,22 @@ async def log_requests(request: Request, call_next):  # type: ignore[no-untyped-
     return response
 
 
+def _signal(request_id: str, kind: str, detail: str | None = None) -> None:
+    """Record a failure signal. Never raises.
+
+    Called from error handlers and from inside the response body generator,
+    where an exception would turn bookkeeping into a second failure on top of
+    the one being recorded.
+    """
+    try:
+        trace_store.submit_signal(FailureSignal(request_id, kind, detail))
+    except Exception as exc:  # noqa: BLE001 - signals may never break a response
+        logger.error(
+            "failure signal submission failed",
+            extra={"context": {"request_id": request_id, "kind": kind, "error": str(exc)}},
+        )
+
+
 @app.get("/health", tags=["ops"])
 async def health() -> dict[str, str]:
     """Liveness only.
@@ -152,6 +168,7 @@ async def chat_stream(req: ChatRequest, request: Request) -> Response:
             "upstream unavailable",
             extra={"context": {"request_id": request_id, "detail": exc.detail}},
         )
+        _signal(request_id, "upstream_error", exc.detail)
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
             content=ErrorBody(
@@ -159,6 +176,7 @@ async def chat_stream(req: ChatRequest, request: Request) -> Response:
             ).model_dump(),
         )
     except StopAsyncIteration:
+        _signal(request_id, "upstream_error", "model server produced no output")
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
             content=ErrorBody(
@@ -199,6 +217,17 @@ async def chat_stream(req: ChatRequest, request: Request) -> Response:
                 "trace submission failed",
                 extra={"context": {"request_id": request_id, "error": str(exc)}},
             )
+
+        # The trace above is still written in both cases: it holds the prompt,
+        # and curation needs the prompt to decide what the signal is worth.
+        if accumulator.interrupted:
+            _signal(
+                request_id,
+                "stream_interrupted",
+                f"connection lost after {accumulator.chunks_observed} chunks",
+            )
+        elif accumulator.finish_reason == "length":
+            _signal(request_id, "truncated", f"max_tokens={req.max_tokens}")
 
     return StreamingResponse(
         body(),

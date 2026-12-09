@@ -17,6 +17,8 @@ they are read at a glance rather than by reading label values.
 
 from prometheus_client import Counter, Gauge
 
+from app.tracing import SIGNAL_KINDS
+
 TRACES_WRITTEN = Counter(
     "traces_written_total",
     "Traces durably written to the trace store.",
@@ -45,6 +47,17 @@ TRACE_QUEUE_DEPTH = Gauge(
     "Traces waiting to be written.",
 )
 
+# Counted when the api observes the failure, not when the row is stored. The
+# failure-rate panel has to keep working through a trace-store outage, which is
+# exactly when upstream trouble is most likely to be happening too. Whether the
+# row then reached Postgres is what the three writer counters above are for:
+# signals go through the same queue and share them.
+FAILURE_SIGNALS = Counter(
+    "failure_signals_total",
+    "Failure signals observed by the api, by kind.",
+    ["kind"],
+)
+
 # Every reason a labelled counter can carry, declared up front.
 #
 # A labelled metric has no series until some label combination is used, so a
@@ -59,6 +72,8 @@ TRACE_QUEUE_DEPTH = Gauge(
 _FAILURE_REASONS = ("timeout", "database", "unexpected")
 _DROP_REASONS = ("disabled", "queue_full")
 
+for _kind in SIGNAL_KINDS:
+    FAILURE_SIGNALS.labels(kind=_kind)
 for _reason in _FAILURE_REASONS:
     TRACE_FAILURES.labels(reason=_reason)
 for _reason in _DROP_REASONS:

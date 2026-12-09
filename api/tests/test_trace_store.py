@@ -18,9 +18,9 @@ from typing import Any
 import httpx
 import psycopg
 import pytest
-from app.metrics import TRACE_DROPS, TRACE_FAILURES, TRACES_WRITTEN
+from app.metrics import FAILURE_SIGNALS, TRACE_DROPS, TRACE_FAILURES, TRACES_WRITTEN
 from app.trace_store import TraceStore
-from app.tracing import Trace
+from app.tracing import FailureSignal, Trace
 from fastapi.testclient import TestClient
 
 from tests.conftest import UPSTREAM_URL, VALID_KEY, sse
@@ -325,7 +325,13 @@ class RecordingStore:
 
     def __init__(self, explode: bool = False) -> None:
         self.submitted: list[Trace] = []
+        self.signals: list[FailureSignal] = []
         self._explode = explode
+
+    def submit_signal(self, signal: FailureSignal) -> None:
+        self.signals.append(signal)
+        if self._explode:
+            raise RuntimeError("a store that breaks its own contract")
 
     def submit(self, trace: Trace) -> None:
         self.submitted.append(trace)
@@ -407,6 +413,183 @@ def test_no_trace_is_submitted_when_the_upstream_never_answers(
 
     assert r.status_code == 502
     assert store.submitted == []
+
+
+# Failure signals (S1-6). The writer half first, then the endpoint.
+
+SIGNAL = FailureSignal(request_id="req-1", kind="upstream_error", detail="refused")
+
+
+async def test_writes_a_signal_without_counting_it_as_a_trace() -> None:
+    pool = FakePool()
+    store = await running_store(pool)
+    written = counter_value(TRACES_WRITTEN)
+    observed = counter_value(FAILURE_SIGNALS, kind="upstream_error")
+
+    store.submit_signal(SIGNAL)
+    await drain(store)
+    await store.aclose()
+
+    sql, params = pool.conn.executed[0]
+    assert "INSERT INTO failure_signals" in sql
+    # Untargeted, like the trace insert: the role has no SELECT to name one.
+    assert "ON CONFLICT DO NOTHING" in sql
+    assert params == ("req-1", "upstream_error", "refused")
+    assert counter_value(FAILURE_SIGNALS, kind="upstream_error") == observed + 1
+    assert counter_value(TRACES_WRITTEN) == written
+
+
+async def test_signal_is_counted_even_when_the_store_is_disabled() -> None:
+    """The failure-rate panel must not go quiet because Postgres did."""
+    store = TraceStore(dsn="", queue_size=10, write_timeout_s=0.05)
+    observed = counter_value(FAILURE_SIGNALS, kind="truncated")
+    dropped = counter_value(TRACE_DROPS, reason="disabled")
+
+    store.submit_signal(FailureSignal("req-2", "truncated"))
+
+    assert counter_value(FAILURE_SIGNALS, kind="truncated") == observed + 1
+    assert counter_value(TRACE_DROPS, reason="disabled") == dropped + 1
+
+
+async def test_failed_signal_write_is_counted_and_the_worker_survives() -> None:
+    pool = FakePool(fail=psycopg.OperationalError("gone"))
+    store = await running_store(pool)
+    before = counter_value(TRACE_FAILURES, reason="database")
+
+    store.submit_signal(SIGNAL)
+    store.submit(TRACE)
+    await drain(store)
+
+    assert counter_value(TRACE_FAILURES, reason="database") == before + 2
+    assert store.enabled
+    await store.aclose()
+
+
+def test_signal_detail_is_capped() -> None:
+    """An upstream error body can be any size; the column is a note, not a log."""
+    assert len(FailureSignal("r", "upstream_error", "x" * 5000).detail or "") == 300
+
+
+def post_chat(client: Any, **extra: Any) -> httpx.Response:
+    return client.post(  # type: ignore[no-any-return]
+        "/chat/stream",
+        json={"messages": [{"role": "user", "content": "hi"}], **extra},
+        headers={"X-API-Key": VALID_KEY},
+    )
+
+
+def test_unreachable_upstream_leaves_a_signal(
+    client: Any, respx_mock: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = RecordingStore()
+    monkeypatch.setattr("app.main.trace_store", store)
+    respx_mock.post(UPSTREAM_URL).mock(side_effect=httpx.ConnectError("refused"))
+
+    r = post_chat(client)
+
+    assert r.status_code == 502
+    assert [(s.request_id, s.kind) for s in store.signals] == [
+        (r.headers["X-Request-ID"], "upstream_error")
+    ]
+
+
+def test_connect_timeout_leaves_a_signal(
+    client: Any, respx_mock: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = RecordingStore()
+    monkeypatch.setattr("app.main.trace_store", store)
+    respx_mock.post(UPSTREAM_URL).mock(side_effect=httpx.ConnectTimeout("slow"))
+
+    assert post_chat(client).status_code == 502
+    assert [s.kind for s in store.signals] == ["upstream_error"]
+
+
+def test_empty_stream_leaves_a_signal(
+    client: Any, respx_mock: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = RecordingStore()
+    monkeypatch.setattr("app.main.trace_store", store)
+    respx_mock.post(UPSTREAM_URL).mock(return_value=httpx.Response(200, text=""))
+
+    assert post_chat(client).status_code == 502
+    assert [s.kind for s in store.signals] == ["upstream_error"]
+
+
+def test_a_broken_store_does_not_change_the_502(
+    client: Any, respx_mock: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recording a failure must not replace it with a different one."""
+    monkeypatch.setattr("app.main.trace_store", RecordingStore(explode=True))
+    respx_mock.post(UPSTREAM_URL).mock(side_effect=httpx.ConnectError("refused"))
+
+    r = post_chat(client)
+
+    assert r.status_code == 502
+    assert r.json()["error"] == "upstream_error"
+
+
+def test_truncated_answer_leaves_a_signal_and_its_trace(
+    client: Any, respx_mock: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.test_tracing import FINAL_CHUNK, TWO_TOKEN_CHUNK
+
+    store = RecordingStore()
+    monkeypatch.setattr("app.main.trace_store", store)
+    cut = FINAL_CHUNK.replace('"finish_reason":"stop"', '"finish_reason":"length"')
+    respx_mock.post(UPSTREAM_URL).mock(
+        return_value=httpx.Response(200, text=sse(TWO_TOKEN_CHUNK, cut))
+    )
+
+    r = post_chat(client, max_tokens=64)
+
+    assert r.status_code == 200
+    assert [(s.kind, s.detail) for s in store.signals] == [("truncated", "max_tokens=64")]
+    # The trace is kept: it is where curation finds the prompt.
+    assert [t.request_id for t in store.submitted] == [store.signals[0].request_id]
+
+
+def test_clean_answer_leaves_no_signal(
+    client: Any, respx_mock: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.test_tracing import FINAL_CHUNK, TWO_TOKEN_CHUNK
+
+    store = RecordingStore()
+    monkeypatch.setattr("app.main.trace_store", store)
+    respx_mock.post(UPSTREAM_URL).mock(
+        return_value=httpx.Response(200, text=sse(TWO_TOKEN_CHUNK, FINAL_CHUNK))
+    )
+
+    assert post_chat(client).status_code == 200
+    assert store.signals == []
+
+
+class DroppingStream(httpx.AsyncByteStream):
+    """One good chunk, then the connection dies."""
+
+    async def __aiter__(self) -> Any:
+        from tests.test_tracing import TWO_TOKEN_CHUNK
+
+        yield f"data: {TWO_TOKEN_CHUNK}\n\n".encode()
+        raise httpx.ReadError("connection reset")
+
+
+def test_connection_lost_mid_stream_leaves_a_signal(
+    client: Any, respx_mock: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = RecordingStore()
+    monkeypatch.setattr("app.main.trace_store", store)
+    respx_mock.post(UPSTREAM_URL).mock(return_value=httpx.Response(200, stream=DroppingStream()))
+
+    r = post_chat(client)
+
+    # The status was committed with the first chunk; the failure arrives as an
+    # event on the stream the client is already reading.
+    assert r.status_code == 200
+    assert "upstream_error" in r.text
+    assert [(s.kind, s.detail) for s in store.signals] == [
+        ("stream_interrupted", "connection lost after 1 chunks")
+    ]
+    assert [t.response for t in store.submitted] == ["Hello there"]
 
 
 def test_lifespan_starts_and_stops_the_store_without_a_database() -> None:
