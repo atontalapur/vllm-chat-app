@@ -16,7 +16,7 @@ make curate
 | Near-duplicate removal | | S3-2 |
 | Contamination check against the eval set | | S3-3 |
 | PII scrub | `pii.py` | module done (S3-7), called by export (S3-5) |
-| Held-out split | | S3-8 |
+| Held-out split | `split.py` | module done (S3-8), called by export (S3-5) |
 | Export with a content hash | | S3-5 |
 
 ## Selection
@@ -131,6 +131,32 @@ scrubbed of the obvious, not as anonymous.
 The number patterns are deliberately narrow, because the domain is made of numbers.
 `pipeline/tests/test_pii.py` pins both directions: 21 planted secrets must go, and scores,
 years, margins and every prompt and gold answer in the bank must come through unchanged.
+
+## Held-out split
+
+Some failures are set aside before training and stay set aside, so the gate can ask
+whether a candidate fixes failures it never trained on. `split.py` decides which.
+
+A prompt's side comes from a hash of its normalised text against `HOLDOUT_FRACTION`
+(default 0.25). No random number and no state, so it is the same on every machine and in
+every run. History outranks the hash, so changing the fraction cannot move a prompt:
+
+1. a prompt already in the held-out manifest is held out, always
+2. a prompt already exported for training stays in training, always
+3. only a new prompt is decided by the hash
+
+The manifest, `data/holdout/failures-v1.jsonl`, is opened for append and never rewritten.
+Its items are in the eval-set schema, so `pipeline/eval/run.py --set` scores it directly. A
+manifest that fails to parse stops the run: reading it as empty would release every
+held-out prompt into training.
+
+Export calls `refuse_overlap` on the final training set and writes nothing if a training
+prompt is held out.
+
+At the default fraction the current bank splits 37 held out to 125 trainable, and every
+held-out prompt has another phrasing of its fact on the training side. That is the design:
+the held-out score measures whether a correction carries over to new wording, not whether
+the model learned facts it was never shown (`pipeline/bank/README.md`).
 
 ## Where it runs
 
