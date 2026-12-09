@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Streamlit chat interface"
 requires-python = ">=3.12"
 dependencies = [
-    "streamlit>=1.40",
+    "streamlit>=1.42",
     "requests>=2.32",
 ]
 
