@@ -34,6 +34,11 @@ expect() {
 
 : "${CURATOR_DB_PASSWORD:?export CURATOR_DB_PASSWORD, the same value the stack was migrated with}"
 
+# Build first, with the output thrown away. `compose run` builds a missing
+# image itself and prints the build log to stdout, in front of the JSON the
+# checks below parse.
+$COMPOSE --profile pipeline build -q pipeline >/dev/null
+
 admin <<'SQL'
 TRUNCATE corrections, failure_signals, traces;
 INSERT INTO traces (request_id, model, messages, response, mean_logprob, judge_score, curation_status, created_at) VALUES
