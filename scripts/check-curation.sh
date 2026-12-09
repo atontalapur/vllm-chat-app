@@ -17,7 +17,12 @@ as_curator() {
   $COMPOSE run --rm -T --entrypoint psql -e PGPASSWORD="$CURATOR_DB_PASSWORD" db-migrate \
     "postgresql://curator@postgres:5432/traces" -v ON_ERROR_STOP=1 -tAq -c "$1"
 }
-job() { $COMPOSE --profile pipeline run --rm -T "$@" pipeline python -m pipeline.curate.select; }
+run_job() {
+  module="$1"
+  shift
+  $COMPOSE --profile pipeline run --rm -T "$@" pipeline python -m "pipeline.curate.$module"
+}
+job() { run_job select "$@"; }
 field() { python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps(d$1, sort_keys=True))"; }
 expect() {
   if [ "$2" != "$3" ]; then
@@ -30,7 +35,7 @@ expect() {
 : "${CURATOR_DB_PASSWORD:?export CURATOR_DB_PASSWORD, the same value the stack was migrated with}"
 
 admin <<'SQL'
-TRUNCATE failure_signals, traces;
+TRUNCATE corrections, failure_signals, traces;
 INSERT INTO traces (request_id, model, messages, response, mean_logprob, judge_score, curation_status, created_at) VALUES
   ('low-logprob', 'm', '[{"role":"user","content":"a"}]', 'r', -1.5, NULL, NULL, now()),
   ('confident',   'm', '[{"role":"user","content":"b"}]', 'r', -0.1, NULL, NULL, now()),
@@ -95,5 +100,39 @@ for forbidden in \
 done
 echo "ok   curator cannot rewrite, delete or invent a trace"
 
-admin -c "TRUNCATE failure_signals, traces"
+# Corrections (S3-6). No model server here, so verification is off and the
+# rows must come out unverified. The judged path is covered by unit tests
+# with a stub judge.
+admin <<'SQL'
+TRUNCATE corrections, failure_signals, traces;
+INSERT INTO traces (request_id, model, messages, response, curation_status) VALUES
+  ('banked',      'm', '[{"role":"user","content":"Who was player of the match in the 1983 World Cup final?"}]', 'Kapil Dev.', 'selected'),
+  ('banked-loud', 'm', '[{"role":"system","content":"Be brief."},{"role":"user","content":"  WHO WAS PLAYER OF THE MATCH in the 1983 world cup final? "}]', 'Kapil Dev.', 'selected'),
+  ('unbanked',    'm', '[{"role":"user","content":"What is the capital of France?"}]', 'Lyon.', 'selected'),
+  ('multi-turn',  'm', '[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"},{"role":"user","content":"Who was player of the match in the 1983 World Cup final?"}]', 'Kapil Dev.', 'selected'),
+  ('not-picked',  'm', '[{"role":"user","content":"Who was player of the match in the 1983 World Cup final?"}]', 'Mohinder Amarnath.', NULL);
+SQL
+
+out=$(run_job correct -e CORRECT_VERIFY=off)
+expect "corrections funnel" \
+  "$(echo "$out" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['pending'], d['corrected'], d['verified'], d['no_bank_match'])")" \
+  "4 2 0 2"
+expect "matched traces get the bank's gold, unverified" \
+  "$(admin -c "SELECT string_agg(request_id || ':' || item_id || ':' || source || ':' || verified || ':' || (target LIKE 'Mohinder Amarnath%'), ' ' ORDER BY request_id) FROM corrections")" \
+  "banked:wb-004-a:bank:false:true banked-loud:wb-004-a:bank:false:true"
+expect "a second run corrects nothing twice" \
+  "$(run_job correct -e CORRECT_VERIFY=off | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['pending'], d['corrected'])")" "2 0"
+
+for forbidden in \
+  "UPDATE corrections SET target = 'rewritten'" \
+  "DELETE FROM corrections"; do
+  if as_curator "$forbidden" >/dev/null 2>&1; then
+    echo "FAIL curator was allowed: $forbidden" >&2
+    exit 1
+  fi
+done
+as_curator "UPDATE corrections SET verified = true WHERE request_id = 'banked'"
+echo "ok   curator can verify a correction but not rewrite or delete one"
+
+admin -c "TRUNCATE corrections, failure_signals, traces"
 echo "curation checks passed"
