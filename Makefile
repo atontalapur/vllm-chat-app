@@ -44,13 +44,17 @@ capture: bank-check ## Stage 1: replay the bank through the api and rate wrong a
 	$(JOB) pipeline/capture/inject.py --bank $(BANK) --eval-set $(EVAL_SET) \
 		$(if $(CAPTURE_LIMIT),--limit $(CAPTURE_LIMIT)) --out data/capture/last-run.json
 
-PIPELINE := $(COMPOSE) --profile pipeline run --rm pipeline python -m
+# Runs as the calling user so datasets written to ./data belong to them, not
+# to the image's uid.
+PIPELINE := $(COMPOSE) --profile pipeline run --rm --user "$$(id -u):$$(id -g)" pipeline python -m
 
-curate: ## Stage 2: select failed traces, filter them, attach corrected targets
+curate: ## Stage 2: failed traces in, a versioned dataset and held-out set out
+	@mkdir -p "$${DATA_PATH:-data}"
 	$(COMPOSE) --profile pipeline build -q pipeline
 	$(PIPELINE) pipeline.curate.select
 	$(PIPELINE) pipeline.curate.quality
 	$(PIPELINE) pipeline.curate.correct
+	$(PIPELINE) pipeline.curate.export
 
 test: ## Run every test suite
 	cd api && uv run pytest -q
