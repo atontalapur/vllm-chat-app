@@ -72,6 +72,28 @@ FEEDBACK_RATE_LIMITED = Counter(
     "Ratings refused with 429 by the per-key limit.",
 )
 
+# Which model name chat requests are sent upstream with: the base model or a
+# promoted adapter. One series at 1. A promotion or rollback shows as the
+# label changing.
+ACTIVE_MODEL = Gauge(
+    "active_model_info",
+    "The model name currently sent upstream. Always 1.",
+    ["model"],
+)
+
+ACTIVE_MODEL_REFRESH_FAILURES = Counter(
+    "active_model_refresh_failures_total",
+    "Lookups of the promoted adapter that failed. The last answer is kept.",
+)
+
+# An adapter the registry says is served but vLLM does not have, which
+# happens after a vLLM restart until `make serving` reloads it. The request
+# is answered by the base model instead of failing.
+ACTIVE_MODEL_FALLBACKS = Counter(
+    "active_model_fallbacks_total",
+    "Chat requests answered by the base model because the adapter was not loaded.",
+)
+
 # Every reason a labelled counter can carry, declared up front.
 #
 # A labelled metric has no series until some label combination is used, so a

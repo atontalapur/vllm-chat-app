@@ -41,9 +41,14 @@ class UpstreamError(Exception):
         super().__init__(detail)
 
 
-def _build_payload(req: ChatRequest) -> dict[str, object]:
+class ModelNotServed(UpstreamError):
+    """The upstream does not know the model name it was asked for."""
+
+
+def _build_payload(req: ChatRequest, model: str | None = None) -> dict[str, object]:
     payload: dict[str, object] = {
-        "model": settings.model_id,
+        # The base model unless the caller names a promoted adapter.
+        "model": model or settings.model_id,
         "messages": [m.model_dump() for m in req.messages],
         "max_tokens": req.max_tokens,
         "temperature": req.temperature,
@@ -88,6 +93,7 @@ async def stream_chat(
     req: ChatRequest,
     request_id: str,
     accumulator: StreamAccumulator | None = None,
+    model: str | None = None,
 ) -> AsyncIterator[str]:
     """Yield SSE lines from the upstream server.
 
@@ -110,10 +116,13 @@ async def stream_chat(
     try:
         async with (
             httpx.AsyncClient(timeout=_timeout()) as client,
-            client.stream("POST", url, json=_build_payload(req)) as response,
+            client.stream("POST", url, json=_build_payload(req, model)) as response,
         ):
             if response.status_code != 200:
                 body = (await response.aread()).decode(errors="replace")[:500]
+                if response.status_code == 404:
+                    # vLLM answers 404 for a model name it is not serving.
+                    raise ModelNotServed(f"upstream returned 404: {body}")
                 raise UpstreamError(f"upstream returned {response.status_code}: {body}")
 
             async for line in response.aiter_lines():
