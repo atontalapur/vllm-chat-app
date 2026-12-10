@@ -58,10 +58,8 @@ curate: ## Stage 2: failed traces in, a versioned dataset and held-out set out
 	$(PIPELINE) pipeline.curate.correct
 	$(PIPELINE) pipeline.curate.export
 
-train: ## Stage 3: the newest dataset in, a LoRA adapter out, once TRAIN_MIN_EXAMPLES are new (FORCE=1 to skip)
-	@mkdir -p "$${DATA_PATH:-data}"
-	$(COMPOSE) --profile train build -q trainer
-	$(COMPOSE) --profile train run --rm --user "$$(id -u):$$(id -g)" trainer
+train: ## Stage 3: stop serving, train a LoRA adapter, restart serving. Only when TRAIN_MIN_EXAMPLES are new (FORCE=1 to skip)
+	COMPOSE="$(COMPOSE)" scripts/train-handoff.sh
 
 test: ## Run every test suite
 	cd api && uv run pytest -q

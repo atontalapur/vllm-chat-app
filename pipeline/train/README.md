@@ -6,6 +6,9 @@ Stage 3 of the loop. The newest dataset goes in, a LoRA adapter comes out.
 make train
 ```
 
+On the GPU box this stops vLLM for the length of the run and starts it again after. See
+[GPU handoff](../../docs/gpu-handoff.md).
+
 | File | Does |
 |---|---|
 | `config.py` | Settings from `TRAIN_*`, and the adapter directory layout. Standard library, unit-tested |
@@ -126,5 +129,5 @@ $ DATA_PATH=<scratch dir> LOCAL=1 make train
 
 ## Not yet measured
 
-The 7B QLoRA run on the 3090: training time, peak VRAM, and whether it fits beside vLLM.
+The 7B QLoRA run on the 3090 with these settings: training time and peak VRAM.
 That needs a session on the GPU box. Until then no number for it appears anywhere.
