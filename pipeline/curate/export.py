@@ -30,6 +30,11 @@ change behind.
 between is safe to re-run: prompts already on disk keep their side through
 their history, and the run just finishes marking the traces.
 
+**The registry.** Every dataset on disk gets a row in `datasets`
+(`pipeline/registry.py`), in the same transaction that marks the traces. A
+training run can only name a dataset that has one. A dataset written by a run
+that died before the database step is registered by the next run.
+
 Training examples are one JSON object per line:
 
     {"messages": [{"role": "user", "content": "..."},
@@ -55,6 +60,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from pipeline import registry  # noqa: E402
 from pipeline.bank import bank  # noqa: E402
 from pipeline.curate import pii, split  # noqa: E402
 from pipeline.curate.correct import single_prompt  # noqa: E402
@@ -291,6 +297,7 @@ def run(dsn: str, bank_items: dict[str, dict[str, Any]], data_dir: Path, fractio
         rows = [(r[0], r[1], r[2], r[3], r[4]) for r in conn.execute(EXPORTABLE).fetchall()]
         plan, report = export(rows, bank_items, data_dir, fraction)
         # Last, and only after the files exist.
+        report["datasets_registered"] = registry.register_datasets(conn, data_dir / DATASETS_DIR)
         conn.execute(MARK_EXPORTED, (plan.exported_request_ids,))
     return report
 
