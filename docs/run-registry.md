@@ -12,7 +12,7 @@ No tracking server.
 | `gate_decisions` | gate run, with the scores it decided from | `make gate` |
 | `promotions` | change to what is served | the serve step, `make rollback` |
 
-Every table but `promotions` has a writer. That one arrives with the serve stage.
+Every table has a writer.
 
 ## What the schema refuses
 
