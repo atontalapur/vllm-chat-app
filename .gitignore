@@ -24,3 +24,6 @@ brag-output/
 # Pipeline outputs: capture runs, curated datasets, adapters. Versioned by
 # manifest, not by git.
 data/
+
+# Browser automation scratch output
+.playwright-mcp/
