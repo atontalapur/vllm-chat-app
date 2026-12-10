@@ -54,22 +54,157 @@ endpoint. That check was the one thing in this project that could not be done wi
 GPU, so it was isolated down to a single command instead of being discovered panel by
 panel while a rented box billed by the minute.
 
-**Now being extended into a closed-loop fine-tuning pipeline** — capture what the served
-model gets wrong, curate it, train an adapter, and promote it only if a held-out eval
-says it is better. The plan is in [docs/pipeline-plan.md](docs/pipeline-plan.md).
+**Extended into a closed-loop fine-tuning pipeline**: capture what the served model gets
+wrong, curate it, train an adapter, and promote it only if a held-out eval says it is
+better. See [The fine-tuning loop](#the-fine-tuning-loop) below.
 
-| Sprint | Scope | State |
-|---|---|---|
-| 0 | Spikes: runtime LoRA, GPU co-residency, logprob shape | measured on the 3090 |
-| 1 | Signal capture: trace store, logprob capture, async writer, metrics | complete |
-| 2 | Held-out eval harness | eval set, judge, runner and drift tool built; base-model baseline needs the box |
-| 3-6 | Curation, training, eval gate, loop operation | planned |
+| Stage | State |
+|---|---|
+| Spikes: runtime LoRA, GPU co-residency, logprob shape | measured on the 3090 |
+| 1 Capture | built, run on a laptop |
+| 2 Curate | built, run on a laptop |
+| 3 Train | built, run on a laptop with a 135M stand-in model. The 7B QLoRA run needs the box |
+| 4 Gate | built, run on a laptop as a rehearsal. A real comparison needs the box |
+| 5 Serve | built, registry and api proven on a laptop. Loading into vLLM needs the box |
+| 6 Observe | built, dashboard shown below from the laptop run |
 
-Sprint 0 changed the plan's shape rather than confirming it: a 7B QLoRA train needs
-13.2GB and a shrunk vLLM still holds 16.7GB, so the two cannot co-reside on a 24GB card.
-The loop is stop-train-restart, with a ~60 s serving gap charged to each cycle.
+The spikes changed the plan's shape. A 7B QLoRA train needs 13.2GB and a shrunk vLLM still
+holds 16.7GB, so the two cannot share a 24GB card. The loop stops serving to train and
+starts it again after.
 
-Remaining: the demo recording.
+Remaining: one full loop on the GPU box, and the demo recording.
+
+## The fine-tuning loop
+
+```
+            users                                 make capture (synthetic failures)
+              |                                        |
+              v                                        v
+  +-----------------------+   thumbs-down, errors,   +------------------------+
+  | api (FastAPI)         |   truncations, logprobs  | 1 CAPTURE              |
+  |  serves base model or |------------------------->|  traces                |
+  |  the promoted adapter |                          |  failure_signals       |
+  +-----------------------+                          +------------------------+
+     ^            |                                        |  Postgres
+     | newest     | /metrics                               v
+     | promotions v                                  +------------------------+
+     | row   +------------+                          | 2 CURATE               |
+     |       | 6 OBSERVE  |                          |  select, quality,      |
+     |       | Prometheus |<--- loop_* gauges        |  dedupe, contamination,|
+     |       | Grafana    |     read from the        |  correct, PII scrub    |
+     |       +------------+     run registry         +------------------------+
+     |                                                  |                |
+     |                                 data/datasets/ds-<time>-<sha>   data/holdout/
+     |                                  (training, cumulative)        (frozen, never trained on)
+     |                                                  |                |
+  +-----------------------+                             v                |
+  | 5 SERVE               |                          +------------------------+
+  |  make promote         |                          | 3 TRAIN                |
+  |  make rollback        |                          |  stop vLLM, QLoRA,     |
+  |  load adapter into    |                          |  restart vLLM          |
+  |  vLLM, no restart     |                          +------------------------+
+  +-----------------------+                             |
+     ^                                   data/adapters/ad-<time>-<sha>
+     | promote or reject                                |                |
+  +-----------------------------------------------------v----------------v--+
+  | 4 GATE   candidate vs what is served, same runner, base model as judge  |
+  |   (a) held-out failures: 95% interval on the improvement is above zero  |
+  |   (b) general regression set: no drop beyond GATE_REGRESSION_TOLERANCE  |
+  +--------------------------------------------------------------------------+
+
+  run registry (Postgres): datasets, training_runs, adapters, gate_decisions, promotions
+```
+
+Every stage is one make target, and `make loop` runs them in order.
+
+| Stage | Command | Reads | Writes | Doc |
+|---|---|---|---|---|
+| 1 Capture | `make capture` | prompt bank | `traces`, `failure_signals` | [trace store](docs/trace-store.md) |
+| 2 Curate | `make curate` | failed traces | a hashed dataset, the held-out set | [curate](pipeline/curate/README.md) |
+| 3 Train | `make train` | newest dataset | a hashed adapter, a `training_runs` row | [train](pipeline/train/README.md), [GPU handoff](docs/gpu-handoff.md) |
+| 4 Gate | `make gate` | newest adapter, three eval sets | a `gate_decisions` row | [gate](pipeline/gate/README.md) |
+| 5 Serve | `make promote`, `make rollback` | the gate decision | a `promotions` row | [serve](pipeline/serve/README.md) |
+| 6 Observe | Grafana, "Fine-tuning Loop" | the run registry | | [dashboard](docs/loop-dashboard.md) |
+
+What holds it together:
+
+- **Versioned and append-only.** Datasets and adapters are named after the hash of their
+  contents and carry a manifest. Nothing in the pipeline deletes or overwrites one. The
+  [run registry](docs/run-registry.md) records which dataset trained which adapter and what
+  the gate said, and the batch role cannot edit those rows afterwards.
+- **The held-out set never enters training.** A prompt's side is fixed by a hash, and export
+  refuses to write a dataset that overlaps it.
+- **Training and serving take turns.** They do not fit on 24GB together, so `make train`
+  stops vLLM and restores it afterwards, including when training fails.
+- **No scheduler.** `make train` does nothing until `TRAIN_MIN_EXAMPLES` new examples are
+  waiting, so a cron line is enough.
+
+### Run it
+
+```bash
+make up          # the stack, and wait until the api is healthy
+make loop        # capture, curate, train, gate, promote
+make serving     # what is being served now
+make rollback    # go back to what was served before, no restart
+```
+
+On a laptop, with Ollama serving `llama3.1` on the host:
+
+```bash
+LOCAL=1 make loop
+```
+
+The laptop run uses a 135M model on CPU for the training step and cannot load an adapter
+into a server, so it rehearses the pipeline and does not measure a fine-tune.
+`GATE_CANDIDATE_MODEL` names a served model to score in the adapter's place.
+
+### Results
+
+**Laptop rehearsal, 2026-12-10.** One command, start to finish, on a fresh stack. Apple
+silicon, Ollama `llama3.1:latest` as the served model and the judge, SmolLM2-135M on CPU as
+the trained model.
+
+```bash
+LOCAL=1 CAPTURE_LIMIT=60 TRAIN_EPOCHS=1 GATE_TARGET_SET= \
+  GATE_CANDIDATE_MODEL=llama3.1:latest make loop
+```
+
+| Stage | Result |
+|---|---|
+| Capture | 60 prompts sent, 42 answers judged wrong and rated down, 2 truncated |
+| Curate | 42 selected. 2 rejected for quality, 0 duplicates, 2 too close to the eval set. 38 corrections verified |
+| Export | 29 training examples in `ds-20261210T221004Z-9ae8bc43`, 9 held out |
+| Train | trigger: "29 new examples, threshold 20". Adapter `ad-20261210T221240Z-41eb1f2f`, 8 steps, 87.1 s on CPU |
+| Gate | **reject**. Held-out 0.167 to 0.167, 95% interval +0.000 to +0.000. Regression set 0.967 to 0.967 |
+| Promote | refused: "the gate rejected ad-20261210T221240Z-41eb1f2f". Still serving the base model |
+| Whole loop | 26 min 50 s |
+
+The rejection is the correct outcome here. The rehearsal scores the same model on both
+sides, so there is nothing to promote, and the gate says so. What the run shows is every
+stage handing off to the next, and a held-out score of 0.167 on prompts that were captured
+because the model got them wrong.
+
+![The loop dashboard after the rehearsal](docs/img/loop-dashboard-rehearsal.png)
+
+Promote and rollback were exercised separately the same day, with a gate decision inserted
+by hand: promote, a refused second promote, rollback to the base model, and the api
+following each change within its 2 second refresh with no restart. Output is in
+[pipeline/serve/README.md](pipeline/serve/README.md).
+
+**GPU box run: not done yet.** These are the numbers this project exists to produce, and
+none of them is known:
+
+| Measurement | Value |
+|---|---|
+| Base model score on held-out failures, regression and target sets | not measured |
+| QLoRA training time and peak VRAM for Qwen2.5-7B on the 3090 | not measured |
+| Serving downtime per training run | not measured |
+| Adapter score on the same three sets, and the gate's decision | not measured |
+| Change in thumbs-down rate after a promotion | not measured |
+| Rollback against the real server | not measured |
+
+Already measured on the 3090, in the spikes: runtime adapter loading works on the pinned
+vLLM and costs about 900 MiB of KV cache, and training cannot share the card with serving.
 
 ## Quick start on a GPU box
 
@@ -406,6 +541,10 @@ read token, and put it in `.env` as `HF_TOKEN`. vLLM pulls and caches the weight
 - [Trace store](docs/trace-store.md), what each request records, how it fails, how to query it
 - [Measurements](docs/measurements.md), every number with its source, what is spec vs contribution, what to measure next
 - [Pipeline plan](docs/pipeline-plan.md), the fine-tuning loop as sprints and stories
+- [Run registry](docs/run-registry.md), what trained on what, what the gate said, what is served
+- [GPU handoff](docs/gpu-handoff.md), why training stops serving and how it comes back
+- [Loop dashboard](docs/loop-dashboard.md), the panels and where their numbers come from
+- Stage docs: [curate](pipeline/curate/README.md), [train](pipeline/train/README.md), [gate](pipeline/gate/README.md), [serve](pipeline/serve/README.md)
 - [Spike findings](docs/spikes/), the three measurements the plan rests on
 - [GPU box runbook](docs/gpu-box-runbook.md), provision, verify, record, tear down
 - [Command reference](docs/commands.md), every command, grouped by where you run it

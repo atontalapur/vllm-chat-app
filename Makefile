@@ -1,9 +1,9 @@
 # One target per pipeline stage. `make help` lists them.
 #
-#   make up capture            on the GPU box
-#   LOCAL=1 make up capture    on a laptop: no vLLM, Ollama stands in
+#   make loop            on the GPU box: every stage in order
+#   LOCAL=1 make loop    on a laptop: no vLLM, Ollama stands in, CPU smoke training
 #
-# Stages are added by the stories that build them (docs/pipeline-plan.md).
+# Each stage is also its own target, and can be run and re-run alone.
 
 SHELL := /bin/sh
 .DEFAULT_GOAL := help
@@ -26,7 +26,7 @@ EVAL_SET ?= pipeline/eval/worldcup-v1.jsonl
 # Send only the first N bank prompts. Empty sends all of them.
 CAPTURE_LIMIT ?=
 
-.PHONY: help up down bank-check capture curate train gate promote rollback serving test lint
+.PHONY: help up down bank-check capture curate train gate promote rollback serving loop test lint
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -74,6 +74,9 @@ rollback: ## Serve what was served before the last change. No restart
 
 serving: ## Say what is served, and load it into vllm if a restart dropped it
 	$(PIPELINE) pipeline.serve.promote sync
+
+loop: up capture curate train gate promote ## Every stage in order: failures in, a promoted or rejected adapter out
+	@echo "loop finished. make serving shows what is served; the dashboard is at http://localhost:3000"
 
 test: ## Run every test suite
 	cd api && uv run pytest -q
