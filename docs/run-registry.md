@@ -12,7 +12,7 @@ No tracking server.
 | `gate_decisions` | gate run, with the scores it decided from | `make gate` |
 | `promotions` | change to what is served | the serve step, `make rollback` |
 
-`datasets`, `training_runs` and `adapters` have writers. The other two arrive with their stages.
+Every table but `promotions` has a writer. That one arrives with the serve stage.
 
 ## What the schema refuses
 
