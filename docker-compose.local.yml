@@ -26,6 +26,10 @@ services:
       API_KEY: "${API_KEY:?set API_KEY in .env}"
       MODEL_ID: ${LOCAL_MODEL_ID:-llama3.1:latest}
       VLLM_BASE_URL: ${VLLM_BASE_URL:-http://host.docker.internal:11434/v1}
+      # The local upstream cannot serve an adapter by name. Set this above 0
+      # to watch the api follow a promotion anyway: it falls back to the
+      # base model and counts it.
+      ACTIVE_ADAPTER_REFRESH_S: "${ACTIVE_ADAPTER_REFRESH_S:-0}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
 

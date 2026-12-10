@@ -53,6 +53,13 @@ class Settings(BaseSettings):
     # and the queue is a better place to notice that than a stuck connection.
     trace_write_timeout_s: float = 5.0
 
+    # How often to re-read which adapter is promoted. A promotion or rollback
+    # reaches users within this many seconds. 0 switches the lookup off and
+    # the base model is always served, which is the default so that a stack
+    # with no adapters (the local overlay, CI) needs no setting. Compose
+    # turns it on.
+    active_adapter_refresh_s: float = Field(default=0.0, ge=0)
+
     # Per-key limit on POST /feedback. A person rates an answer once; the
     # numbers only have to sit far above that and far below what would fill
     # failure_signals from a client stuck in a loop.

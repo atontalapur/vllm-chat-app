@@ -315,8 +315,14 @@ expect "the newest promotion row is what is served" \
   "rollback:base"
 denied "a gate decision cannot be rewritten" "UPDATE gate_decisions SET decision = 'reject'"
 denied "a promotion cannot be deleted" "DELETE FROM promotions"
-expect "the api role cannot read the registry" \
-  "$(admin -c "SELECT has_table_privilege('api_writer', 'datasets', 'SELECT')")" "f"
+# The api reads the registry (0008) to know what to serve. It writes nothing
+# there and still reads no conversation.
+expect "the api role can read what is served" \
+  "$(admin -c "SELECT has_table_privilege('api_writer', 'promotions', 'SELECT')")" "t"
+expect "the api role cannot write to the registry" \
+  "$(admin -c "SELECT has_table_privilege('api_writer', 'promotions', 'INSERT') OR has_table_privilege('api_writer', 'gate_decisions', 'INSERT, UPDATE, DELETE')")" "f"
+expect "the api role still cannot read traces" \
+  "$(admin -c "SELECT has_table_privilege('api_writer', 'traces', 'SELECT')")" "f"
 
 admin -c "TRUNCATE corrections, failure_signals, traces"
 admin -c "TRUNCATE promotions, gate_decisions, adapters, training_runs, datasets"

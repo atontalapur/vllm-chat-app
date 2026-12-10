@@ -103,6 +103,9 @@ services:
       # and nothing else — never as POSTGRES_USER, which owns the table. Unset
       # this and the api runs with tracing disabled rather than failing.
       TRACE_DB_URL: "postgresql://api_writer:${API_DB_PASSWORD:?set API_DB_PASSWORD in .env - generate one with openssl rand -hex 16}@postgres:5432/traces"
+      # Seconds between reads of the promoted adapter. A promotion or a
+      # rollback reaches users within this. 0 always serves the base model.
+      ACTIVE_ADAPTER_REFRESH_S: ${ACTIVE_ADAPTER_REFRESH_S:-5}
       CAPTURE_LOGPROBS: ${CAPTURE_LOGPROBS:-true}
       FEEDBACK_RATE_PER_S: ${FEEDBACK_RATE_PER_S:-10}
       FEEDBACK_BURST: ${FEEDBACK_BURST:-20}
