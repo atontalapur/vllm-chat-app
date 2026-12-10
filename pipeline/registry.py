@@ -169,3 +169,44 @@ def record_decision(
         json.dumps(target) if target is not None else None,
     )
     return int(conn.execute(RECORD_DECISION, params).fetchone()[0])
+
+
+LATEST_DECISION = (
+    "SELECT id, adapter, decision, reason FROM gate_decisions ORDER BY id DESC LIMIT 1"
+)
+
+CURRENT_PROMOTION = "SELECT id, kind, adapter, previous FROM promotions ORDER BY id DESC LIMIT 1"
+
+DECISION_WAS_PROMOTED = "SELECT 1 FROM promotions WHERE gate_decision = %s LIMIT 1"
+
+RECORD_PROMOTION = """
+INSERT INTO promotions (kind, adapter, previous, gate_decision)
+VALUES (%s, %s, %s, %s)
+RETURNING id
+"""
+
+
+def latest_decision(conn: Any) -> dict[str, Any] | None:
+    row = conn.execute(LATEST_DECISION).fetchone()
+    if row is None:
+        return None
+    return {"id": row[0], "adapter": row[1], "decision": row[2], "reason": row[3]}
+
+
+def current_promotion(conn: Any) -> dict[str, Any] | None:
+    """The newest promotions row: what is served and what it replaced."""
+    row = conn.execute(CURRENT_PROMOTION).fetchone()
+    if row is None:
+        return None
+    return {"id": row[0], "kind": row[1], "adapter": row[2], "previous": row[3]}
+
+
+def decision_was_promoted(conn: Any, decision_id: int) -> bool:
+    return conn.execute(DECISION_WAS_PROMOTED, (decision_id,)).fetchone() is not None
+
+
+def record_promotion(
+    conn: Any, kind: str, adapter: str | None, previous: str | None, gate_decision: int | None
+) -> int:
+    row = conn.execute(RECORD_PROMOTION, (kind, adapter, previous, gate_decision)).fetchone()
+    return int(row[0])

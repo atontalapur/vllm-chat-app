@@ -34,6 +34,9 @@ services:
     environment:
       JUDGE_URL: ${VLLM_BASE_URL:-http://host.docker.internal:11434/v1}
       JUDGE_MODEL: ${LOCAL_MODEL_ID:-llama3.1:latest}
+      # Nothing here can load an adapter. Promote and rollback still move
+      # the registry, which is the part a laptop can prove.
+      SERVE_LOAD: "off"
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
