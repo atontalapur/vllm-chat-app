@@ -238,6 +238,7 @@ chmod 777 "$out_dir"
 trap 'rm -rf "$dup_dir" "$audit_dir" "$out_dir"' EXIT
 admin <<'SQL'
 TRUNCATE corrections, failure_signals, traces;
+TRUNCATE promotions, gate_decisions, adapters, training_runs, datasets;
 INSERT INTO traces (request_id, model, messages, response, finish_reason, curation_status, created_at) VALUES
   ('e1', 'm', '[{"role":"user","content":"Who was player of the match in the 1983 World Cup final?"}]', 'x', 'stop', 'selected', now() - interval '5 minutes'),
   ('e2', 'm', '[{"role":"user","content":"Who captained Pakistan to the 1992 World Cup title?"}]', 'x', 'stop', 'selected', now() - interval '4 minutes'),
@@ -262,6 +263,9 @@ expect "the email is gone from the dataset" "$(grep -c 'fan@example.com' "$out_d
 expect "exported traces are marked, the others are not" \
   "$(admin -c "SELECT string_agg(request_id || '=' || curation_status, ' ' ORDER BY request_id) FROM traces")" \
   "e1=exported e2=exported e3=exported e4=selected e5=rejected_quality"
+expect "the dataset is in the registry with its manifest's hash" \
+  "$(admin -c "SELECT name || ' ' || examples || ' ' || train_sha256 FROM datasets")" \
+  "$dataset 2 $(python3 -c "import json; print(json.load(open('$out_dir/datasets/$dataset/manifest.json'))['train_sha256'])")"
 expect "a second export has nothing to do" \
   "$(run_job export -e HOLDOUT_FRACTION=0 -v "$out_dir:/data" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['exportable'], d['dataset'])")" "0 None"
 
@@ -278,5 +282,42 @@ fi
 expect "a refused export writes no dataset and marks no trace" \
   "$(ls "$out_dir/datasets" | wc -l | tr -d ' ') $(admin -c "SELECT curation_status FROM traces WHERE request_id = 'e4'")" "1 selected"
 
+# Run registry (S4-1). The constraints are the feature, so each one is tried
+# as the batch role and has to be refused.
+denied() {
+  if as_curator "$2" >/dev/null 2>&1; then
+    echo "FAIL $1" >&2
+    exit 1
+  fi
+  echo "ok   $1"
+}
+hex=$(printf '%064d' 0)
+denied "a registered dataset cannot be rewritten" "UPDATE datasets SET examples = 99"
+denied "a registered dataset cannot be deleted" "DELETE FROM datasets"
+denied "a run cannot name a dataset that is not registered" \
+  "INSERT INTO training_runs (dataset, base_model, hyperparameters) VALUES ('ds-missing', 'm', '{}')"
+run_id=$(as_curator "INSERT INTO training_runs (dataset, base_model, hyperparameters) VALUES ('$dataset', 'm', '{\"r\": 16}') RETURNING id")
+denied "a run cannot finish without a finish time" \
+  "UPDATE training_runs SET status = 'succeeded' WHERE id = $run_id"
+denied "a run cannot be pointed at another dataset afterwards" \
+  "UPDATE training_runs SET dataset = '$dataset' WHERE id = $run_id"
+as_curator "UPDATE training_runs SET status = 'succeeded', finished_at = now(), wall_clock_s = 1.5 WHERE id = $run_id"
+as_curator "INSERT INTO adapters (name, run_id, path, sha256) VALUES ('ad-1', $run_id, 'adapters/ad-1', '$hex')"
+denied "one run cannot produce two adapters" \
+  "INSERT INTO adapters (name, run_id, path, sha256) VALUES ('ad-2', $run_id, 'adapters/ad-2', '$hex')"
+denied "a promotion needs a gate decision" \
+  "INSERT INTO promotions (kind, adapter) VALUES ('promote', 'ad-1')"
+gate_id=$(as_curator "INSERT INTO gate_decisions (adapter, decision, reason, heldout, regression) VALUES ('ad-1', 'promote', 'fixture', '{}', '{}') RETURNING id")
+as_curator "INSERT INTO promotions (kind, adapter, gate_decision) VALUES ('promote', 'ad-1', $gate_id)"
+as_curator "INSERT INTO promotions (kind, adapter, previous) VALUES ('rollback', NULL, 'ad-1')"
+expect "the newest promotion row is what is served" \
+  "$(as_curator "SELECT kind || ':' || coalesce(adapter, 'base') FROM promotions ORDER BY id DESC LIMIT 1")" \
+  "rollback:base"
+denied "a gate decision cannot be rewritten" "UPDATE gate_decisions SET decision = 'reject'"
+denied "a promotion cannot be deleted" "DELETE FROM promotions"
+expect "the api role cannot read the registry" \
+  "$(admin -c "SELECT has_table_privilege('api_writer', 'datasets', 'SELECT')")" "f"
+
 admin -c "TRUNCATE corrections, failure_signals, traces"
+admin -c "TRUNCATE promotions, gate_decisions, adapters, training_runs, datasets"
 echo "curation checks passed"
