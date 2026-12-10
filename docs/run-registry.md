@@ -52,7 +52,10 @@ WHERE a.name = '<adapter>';
 
 All batch jobs connect as `curator`, the role curation already uses. A separate role per
 job would mean another password to set, for jobs that run from one Makefile on one box.
-The api role (`api_writer`) cannot read these tables.
+The api role (`api_writer`) can read these tables (migration 0008): it needs the newest
+`promotions` row to know what to serve. It cannot write to them, and it still cannot read
+`traces`. The plan called for a separate reader role. One role is used instead, because a
+second would mean a second password for tables that hold nothing private.
 
 ## Files and rows
 
