@@ -61,6 +61,9 @@ restore() {
     echo "handoff: starting vllm and waiting for it to be healthy" >&2
     # shellcheck disable=SC2086
     $COMPOSE up -d --wait $running_before >&2
+    # A restarted vLLM has lost its runtime-loaded adapters. Put the
+    # served one back before reporting that serving is restored.
+    $COMPOSE --profile pipeline run --rm -T pipeline python -m pipeline.serve.promote sync >&2
   fi
 }
 trap restore EXIT
