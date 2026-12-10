@@ -27,6 +27,7 @@ from app.active_model import ActiveModel
 from app.auth import RequireApiKey
 from app.config import settings
 from app.logging import logger
+from app.loop_metrics import LoopMetrics
 from app.metrics import ACTIVE_MODEL_FALLBACKS, FEEDBACK, FEEDBACK_RATE_LIMITED
 from app.ratelimit import RateLimiter
 from app.schemas import ChatRequest, ErrorBody, FeedbackAccepted, FeedbackRequest
@@ -52,6 +53,13 @@ active_model = ActiveModel(
     timeout_s=settings.trace_write_timeout_s,
 )
 
+# The loop's gauges, from the same registry on a slower timer.
+loop_metrics = LoopMetrics(
+    dsn=settings.trace_db_url,
+    refresh_s=settings.loop_metrics_refresh_s,
+    timeout_s=settings.trace_write_timeout_s,
+)
+
 # Module-level for the same reason as the store: tests swap it for one with a
 # controllable clock.
 feedback_limiter = RateLimiter(
@@ -68,9 +76,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
     await trace_store.start()
     await active_model.start()
+    await loop_metrics.start()
     try:
         yield
     finally:
+        await loop_metrics.aclose()
         await active_model.aclose()
         await trace_store.aclose()
 

@@ -106,6 +106,9 @@ services:
       # Seconds between reads of the promoted adapter. A promotion or a
       # rollback reaches users within this. 0 always serves the base model.
       ACTIVE_ADAPTER_REFRESH_S: ${ACTIVE_ADAPTER_REFRESH_S:-5}
+      # Seconds between reads of the registry for the loop_* metrics. Matches
+      # the Prometheus scrape interval.
+      LOOP_METRICS_REFRESH_S: ${LOOP_METRICS_REFRESH_S:-15}
       CAPTURE_LOGPROBS: ${CAPTURE_LOGPROBS:-true}
       FEEDBACK_RATE_PER_S: ${FEEDBACK_RATE_PER_S:-10}
       FEEDBACK_BURST: ${FEEDBACK_BURST:-20}

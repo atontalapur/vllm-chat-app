@@ -60,6 +60,11 @@ class Settings(BaseSettings):
     # turns it on.
     active_adapter_refresh_s: float = Field(default=0.0, ge=0)
 
+    # How often to re-read the registry for the loop's metrics. Prometheus
+    # scrapes every 15s, so reading more often than that shows nothing new.
+    # 0 switches it off, the default for the same reason as above.
+    loop_metrics_refresh_s: float = Field(default=0.0, ge=0)
+
     # Per-key limit on POST /feedback. A person rates an answer once; the
     # numbers only have to sit far above that and far below what would fill
     # failure_signals from a client stuck in a loop.
