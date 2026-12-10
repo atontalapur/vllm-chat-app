@@ -1,0 +1,140 @@
+"""The promotion rule.
+
+A candidate adapter is promoted only if both hold:
+
+(a) **It fixes failures.** On the held-out set, built from failures the
+    adapter never trained on, the interval around the score difference lies
+    wholly above zero. A higher mean is not enough: with a few dozen items a
+    mean moves by chance.
+
+(b) **It breaks nothing else.** On the general regression set its score has
+    not dropped by more than `GATE_REGRESSION_TOLERANCE`. The same tolerance
+    applies to the target set (`worldcup-v1`) when one is scored.
+
+(a) asks for evidence of improvement and (b) only for the absence of a clear
+drop, on purpose. The adapter was trained to change (a), so it has to show
+it did. Nothing was done to (b), so the default is that it is unchanged, and
+the tolerance is there to absorb the judge's own noise.
+
+**Why 0.05.** One item is 0.033 of the 30-item regression set and 0.019 of
+the 52-item target set. A tolerance below one item would reject a candidate
+for a single flipped judgement. 0.05 allows one item on the small set and two
+on the large one, and no more.
+
+**Too few held-out items is a rejection**, not a pass. Below
+`GATE_MIN_HELDOUT_ITEMS` the interval is too wide to mean anything.
+
+Standard library only.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+PROMOTE = "promote"
+REJECT = "reject"
+
+
+class ConfigError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class GateConfig:
+    confidence: float = 0.95
+    regression_tolerance: float = 0.05
+    min_heldout_items: int = 5
+    resamples: int = 10_000
+    seed: int = 0
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str]) -> GateConfig:
+        def read(name: str, kind: type, default: Any) -> Any:
+            raw = env.get(name, "").strip()
+            if not raw:
+                return default
+            try:
+                return kind(raw)
+            except ValueError as exc:
+                raise ConfigError(f"{name}={raw!r} is not a valid {kind.__name__}") from exc
+
+        config = cls(
+            confidence=read("GATE_CONFIDENCE", float, cls.confidence),
+            regression_tolerance=read("GATE_REGRESSION_TOLERANCE", float, cls.regression_tolerance),
+            min_heldout_items=read("GATE_MIN_HELDOUT_ITEMS", int, cls.min_heldout_items),
+            resamples=read("GATE_BOOTSTRAP_RESAMPLES", int, cls.resamples),
+            seed=read("GATE_SEED", int, cls.seed),
+        )
+        if not 0.5 <= config.confidence < 1:
+            raise ConfigError("GATE_CONFIDENCE must be at least 0.5 and below 1")
+        if not 0 <= config.regression_tolerance < 1:
+            raise ConfigError("GATE_REGRESSION_TOLERANCE must be at least 0 and below 1")
+        if config.min_heldout_items < 1:
+            raise ConfigError("GATE_MIN_HELDOUT_ITEMS must be at least 1")
+        if config.resamples < 100:
+            raise ConfigError("GATE_BOOTSTRAP_RESAMPLES must be at least 100")
+        return config
+
+
+@dataclass(frozen=True)
+class Decision:
+    decision: str
+    reason: str
+    # Check name to whether it passed, in the order they were applied.
+    checks: dict[str, bool]
+
+
+def decide(
+    heldout: dict[str, Any],
+    regression: dict[str, Any],
+    target: dict[str, Any] | None,
+    config: GateConfig,
+) -> Decision:
+    """Apply the rule to comparisons from `stats.compare`. Every check runs,
+    so a rejection names everything that was wrong, not just the first."""
+    checks: dict[str, bool] = {}
+    failures: list[str] = []
+
+    enough = heldout["items"] >= config.min_heldout_items
+    checks["heldout_enough_items"] = enough
+    if not enough:
+        failures.append(
+            f"held-out set has {heldout['items']} items, need {config.min_heldout_items}"
+        )
+
+    improved = heldout["ci_low"] > 0
+    checks["heldout_improved"] = improved
+    if not improved:
+        failures.append(
+            f"no clear improvement on held-out failures: {_change(heldout)}, "
+            "interval does not exclude zero"
+        )
+
+    for name, comparison in (("regression", regression), ("target", target)):
+        if comparison is None:
+            continue
+        held = comparison["difference"] >= -config.regression_tolerance
+        checks[f"{name}_within_tolerance"] = held
+        if not held:
+            failures.append(
+                f"{name} set dropped by more than {config.regression_tolerance}: "
+                f"{_change(comparison)}"
+            )
+
+    if failures:
+        return Decision(REJECT, "; ".join(failures), checks)
+    reason = (
+        f"held-out failures improved: {_change(heldout)}; "
+        f"regression set within {config.regression_tolerance}: {_change(regression)}"
+    )
+    return Decision(PROMOTE, reason, checks)
+
+
+def _change(c: dict[str, Any]) -> str:
+    level = round(c["level"] * 100)
+    return (
+        f"{c['baseline']:.3f} to {c['candidate']:.3f} "
+        f"({c['difference']:+.3f}, {level}% interval {c['ci_low']:+.3f} to {c['ci_high']:+.3f})"
+    )
