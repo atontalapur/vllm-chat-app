@@ -11,6 +11,10 @@ is what lets a 7B model train on a 24 GB card. `TRAIN_QUANTIZE=0` loads it
 unquantised. That exists for the CPU smoke run with a tiny model, where
 bitsandbytes has nothing to do.
 
+**Only when there is enough new data.** `trigger.py` decides. Below
+`TRAIN_MIN_EXAMPLES` the job prints why and exits 0. `TRAIN_FORCE=1` trains
+anyway.
+
 **Always from the base model.** Datasets are cumulative, so each adapter is
 trained from scratch on everything so far, never stacked on the last adapter.
 
@@ -33,6 +37,7 @@ import shutil
 import sys
 import tempfile
 import time
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -41,6 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from pipeline.curate import export  # noqa: E402
 from pipeline.train import config as cfg  # noqa: E402
+from pipeline.train import trigger  # noqa: E402
 
 
 def train(config: cfg.TrainConfig, examples: list[dict[str, Any]], out_dir: Path) -> dict[str, Any]:
@@ -142,11 +148,20 @@ def main() -> int:
     data_dir = Path(os.environ.get("DATA_DIR", "/data"))
     try:
         config = cfg.TrainConfig.from_env(os.environ)
+        decision = trigger.from_env(os.environ, data_dir)
+        if not decision.train:
+            # Not an error: most checks find too little new data.
+            print(json.dumps({"stage": "train", "trained": False, **asdict(decision)}, indent=2))
+            return 0
         manifest = run(config, data_dir)
     except (cfg.ConfigError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(json.dumps({"stage": "train", "data_dir": str(data_dir), **manifest}, indent=2))
+    print(
+        json.dumps(
+            {"stage": "train", "trained": True, "trigger": decision.reason, **manifest}, indent=2
+        )
+    )
     return 0
 
 

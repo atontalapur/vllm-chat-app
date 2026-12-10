@@ -237,6 +237,10 @@ services:
       TRAIN_GRAD_ACCUM: ${TRAIN_GRAD_ACCUM:-}
       TRAIN_MAX_LENGTH: ${TRAIN_MAX_LENGTH:-}
       TRAIN_SEED: ${TRAIN_SEED:-}
+      # Train only when this many new examples have been exported since the
+      # newest adapter. FORCE=1 make train skips the check.
+      TRAIN_MIN_EXAMPLES: ${TRAIN_MIN_EXAMPLES:-20}
+      TRAIN_FORCE: ${FORCE:-}
       DATA_DIR: /data
       # The base weights vLLM already downloaded. Read-only and offline: the
       # trainer trains on exactly what is served, and cannot fetch another.
