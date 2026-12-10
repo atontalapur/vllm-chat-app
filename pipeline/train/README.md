@@ -9,6 +9,7 @@ make train
 | File | Does |
 |---|---|
 | `config.py` | Settings from `TRAIN_*`, and the adapter directory layout. Standard library, unit-tested |
+| `trigger.py` | Whether enough new examples are waiting. Standard library, unit-tested |
 | `qlora.py` | The job: TRL `SFTTrainer` with a PEFT `LoraConfig` over a 4-bit base model |
 | `Dockerfile`, `pyproject.toml`, `uv.lock` | The `trainer` image. Separate from the pipeline image, which pins CPU-only torch |
 
@@ -22,6 +23,24 @@ make train
 
 Each adapter is trained from the base model on the whole cumulative dataset. Adapters are
 never stacked.
+
+## When it trains
+
+`make train` trains only when at least `TRAIN_MIN_EXAMPLES` (default 20) examples have been
+exported since the newest adapter. Datasets are cumulative, so that is the newest dataset's
+count minus the count the newest adapter was trained on. Otherwise it prints the reason and
+exits 0:
+
+```
+"trained": false,
+"reason": "below threshold: 0 new examples, need 20"
+```
+
+`FORCE=1 make train` trains regardless. There is no scheduler. A cron line that runs
+`make train` is enough, because a run with nothing to do is cheap and exits 0.
+
+`python -m pipeline.train.trigger` answers the same question on its own, exiting 0 for
+train and 3 for not, for scripts that need to know before stopping anything.
 
 ## The adapter directory
 
