@@ -21,6 +21,11 @@ trained from scratch on everything so far, never stacked on the last adapter.
 **Loss is over the whole conversation**, prompt included. Assistant-only loss
 needs generation markers in the chat template, and Qwen2.5's has none.
 
+**Recorded in the registry.** A `training_runs` row is opened before the
+model loads and closed when the run ends, as succeeded with its `adapters`
+row or as failed with the error. `GPU_USD_PER_HOUR` turns wall clock into a
+cost; unset, the cost stays empty.
+
 **What it measures.** Wall clock, final training loss, and peak GPU memory as
 torch saw it. The peak is the number that decides whether training can share
 the card with serving.
@@ -31,6 +36,7 @@ so `--help` and the config errors work without them.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -44,6 +50,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from pipeline import registry  # noqa: E402
 from pipeline.curate import export  # noqa: E402
 from pipeline.train import config as cfg  # noqa: E402
 from pipeline.train import trigger  # noqa: E402
@@ -122,7 +129,18 @@ def train(config: cfg.TrainConfig, examples: list[dict[str, Any]], out_dir: Path
     }
 
 
-def run(config: cfg.TrainConfig, data_dir: Path) -> dict[str, Any]:
+def run(
+    config: cfg.TrainConfig,
+    data_dir: Path,
+    conn: Any,
+    usd_per_hour: float | None = None,
+    train_fn: Any = train,
+) -> dict[str, Any]:
+    """One training run, recorded in the registry from start to finish.
+
+    `conn` is an autocommit connection: the run row has to be visible while
+    training is still going, and must survive the job being killed.
+    """
     dataset = export.latest_dataset(data_dir)
     if dataset is None:
         raise FileNotFoundError(
@@ -131,29 +149,60 @@ def run(config: cfg.TrainConfig, data_dir: Path) -> dict[str, Any]:
     examples = export.read_examples(dataset)
     dataset_manifest = json.loads((dataset / "manifest.json").read_text())
 
+    registry.register_datasets(conn, data_dir / export.DATASETS_DIR)
+    run_id = registry.start_run(conn, dataset.name, config.base_model, config.hyperparameters())
+
     adapters = data_dir / cfg.ADAPTERS_DIR
     adapters.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=adapters))
     try:
-        metrics = train(config, examples, staging)
-    except BaseException:
+        metrics = train_fn(config, examples, staging)
+        metrics["gpu_cost_usd"] = registry.gpu_cost(metrics["wall_clock_s"], usd_per_hour)
+        manifest = cfg.publish(
+            staging, adapters, dataset_manifest, config, metrics, datetime.now(UTC), run_id
+        )
+    except BaseException as exc:
         # A failed run leaves nothing behind. This is the run's own scratch
         # directory, never a published adapter.
         shutil.rmtree(staging, ignore_errors=True)
+        with contextlib.suppress(Exception):
+            registry.fail_run(conn, run_id, f"{type(exc).__name__}: {exc}")
         raise
-    return cfg.publish(staging, adapters, dataset_manifest, config, metrics, datetime.now(UTC))
+    registry.finish_run(conn, run_id, manifest, f"{cfg.ADAPTERS_DIR}/{manifest['name']}")
+    return manifest
+
+
+def price(env: Any) -> float | None:
+    raw = env.get("GPU_USD_PER_HOUR", "").strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise cfg.ConfigError(f"GPU_USD_PER_HOUR={raw!r} is not a number") from exc
+    if value < 0:
+        raise cfg.ConfigError("GPU_USD_PER_HOUR must not be negative")
+    return value
 
 
 def main() -> int:
     data_dir = Path(os.environ.get("DATA_DIR", "/data"))
+    dsn = os.environ.get("TRAIN_DB_URL", "")
+    if not dsn:
+        print("error: TRAIN_DB_URL is not set", file=sys.stderr)
+        return 2
     try:
         config = cfg.TrainConfig.from_env(os.environ)
+        usd_per_hour = price(os.environ)
         decision = trigger.from_env(os.environ, data_dir)
         if not decision.train:
             # Not an error: most checks find too little new data.
             print(json.dumps({"stage": "train", "trained": False, **asdict(decision)}, indent=2))
             return 0
-        manifest = run(config, data_dir)
+        import psycopg
+
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            manifest = run(config, data_dir, conn, usd_per_hour)
     except (cfg.ConfigError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
