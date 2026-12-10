@@ -45,8 +45,9 @@ def handoff(tmp_path):
             "FAKE_RUNNING": "vllm api",
             **fake_env,
         }
-        result = subprocess.run(
-            ["sh", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=60
+        # The repo's own script, with a fixed argument list.
+        result = subprocess.run(  # noqa: S603
+            ["/bin/sh", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=60
         )
         calls = log.read_text().splitlines()
         return result, calls
