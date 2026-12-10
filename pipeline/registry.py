@@ -116,3 +116,56 @@ def finish_run(conn: Any, run_id: int, manifest: dict[str, Any], adapter_path: s
             REGISTER_ADAPTER,
             (manifest["name"], run_id, adapter_path, manifest["sha256"], manifest["created_at"]),
         )
+
+
+# The newest adapter nobody has gated. An adapter is gated once: a decision
+# is a record, and a second opinion would be a second row to choose between.
+NEXT_CANDIDATE = """
+SELECT a.name FROM adapters a
+WHERE NOT EXISTS (SELECT 1 FROM gate_decisions g WHERE g.adapter = a.name)
+ORDER BY a.created_at DESC, a.name DESC
+LIMIT 1
+"""
+
+# What is served: the newest promotions row. No row, or a null adapter,
+# means the base model.
+SERVED_ADAPTER = "SELECT adapter FROM promotions ORDER BY id DESC LIMIT 1"
+
+RECORD_DECISION = """
+INSERT INTO gate_decisions (adapter, baseline, decision, reason, heldout, regression, target)
+VALUES (%s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb)
+RETURNING id
+"""
+
+
+def next_candidate(conn: Any) -> str | None:
+    row = conn.execute(NEXT_CANDIDATE).fetchone()
+    return str(row[0]) if row else None
+
+
+def served_adapter(conn: Any) -> str | None:
+    """The adapter being served, or None for the base model."""
+    row = conn.execute(SERVED_ADAPTER).fetchone()
+    return str(row[0]) if row and row[0] is not None else None
+
+
+def record_decision(
+    conn: Any,
+    adapter: str,
+    baseline: str | None,
+    decision: str,
+    reason: str,
+    heldout: dict[str, Any],
+    regression: dict[str, Any],
+    target: dict[str, Any] | None,
+) -> int:
+    params = (
+        adapter,
+        baseline,
+        decision,
+        reason,
+        json.dumps(heldout),
+        json.dumps(regression),
+        json.dumps(target) if target is not None else None,
+    )
+    return int(conn.execute(RECORD_DECISION, params).fetchone()[0])
