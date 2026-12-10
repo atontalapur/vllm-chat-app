@@ -88,6 +88,14 @@ docker compose logs -f vllm
 `api` and `ui` will not start until `vllm` reports healthy. That is the health gate
 working, not a failure.
 
+**LoRA is on.** The server starts with `--enable-lora --max-lora-rank=32 --max-loras=2` and
+mounts `data/adapters` read-only at `/adapters`. That reserves about 900 MiB of KV cache
+(measured in `docs/spikes/s0-1-runtime-lora.md`), so the queue fills a little sooner than
+before. Start the stack with `make up`, which creates `data/adapters` as you. Left to Docker
+the directory would belong to root and `make train` could not write to it. A box that was
+started before this change needs `docker compose up -d vllm` once to pick up the flags,
+which restarts the server.
+
 ## 3. Verify
 
 ```bash
