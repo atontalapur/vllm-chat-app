@@ -45,7 +45,9 @@ jobs:
       # possible moment. The metric names the panels query are checked
       # against the exported ones in api/tests/test_metrics.py.
       - name: Validate Grafana dashboard JSON
-        run: python3 -c "import json; json.load(open('metrics/grafana/dashboards/vllm.json'))"
+        run: |
+          python3 -c "import json; json.load(open('metrics/grafana/dashboards/vllm.json'))"
+          python3 -c "import json; json.load(open('metrics/grafana/dashboards/loop.json'))"
 
   types-and-tests:
     runs-on: ubuntu-latest

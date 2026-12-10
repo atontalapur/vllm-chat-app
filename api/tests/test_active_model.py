@@ -8,7 +8,7 @@ import app.main as main
 import httpx
 import pytest
 from app.active_model import ActiveModel
-from app.metrics import ACTIVE_MODEL, ACTIVE_MODEL_FALLBACKS, ACTIVE_MODEL_REFRESH_FAILURES
+from app.metrics import ACTIVE_MODEL, ACTIVE_MODEL_FALLBACKS, REGISTRY_READ_FAILURES
 from fastapi.testclient import TestClient
 
 from tests.conftest import UPSTREAM_URL, VALID_KEY, sse
@@ -73,12 +73,13 @@ async def test_current_never_touches_the_database() -> None:
 
 
 async def test_a_failed_lookup_keeps_the_last_known_adapter() -> None:
-    before = ACTIVE_MODEL_REFRESH_FAILURES._value.get()
+    failures = REGISTRY_READ_FAILURES.labels(reader="active_model")
+    before = failures._value.get()
     model = Registry(["ad-1", ConnectionError("postgres is down")])
     await model.refresh()
     assert await model.refresh() is False
     assert model.current() == "ad-1"
-    assert ACTIVE_MODEL_REFRESH_FAILURES._value.get() == before + 1
+    assert failures._value.get() == before + 1
 
 
 async def test_a_lookup_that_hangs_is_cut_off_and_keeps_the_last_answer() -> None:
