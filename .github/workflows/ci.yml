@@ -31,7 +31,9 @@ jobs:
       # The eval set is the ruler every promotion is measured with. A malformed
       # item fails silently at scoring time, so the schema is checked here.
       - name: Validate eval set
-        run: python3 pipeline/eval/validate.py pipeline/eval/worldcup-v1.jsonl
+        run: |
+          python3 pipeline/eval/validate.py pipeline/eval/worldcup-v1.jsonl
+          python3 pipeline/eval/validate.py pipeline/eval/general-v1.jsonl
 
       # The bank supplies training targets, so a malformed fact or a prompt
       # that copies the eval set has to fail here, not after a fine-tune.
