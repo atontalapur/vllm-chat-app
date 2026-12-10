@@ -26,7 +26,7 @@ EVAL_SET ?= pipeline/eval/worldcup-v1.jsonl
 # Send only the first N bank prompts. Empty sends all of them.
 CAPTURE_LIMIT ?=
 
-.PHONY: help up down bank-check capture curate train test lint
+.PHONY: help up down bank-check capture curate train gate test lint
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -61,6 +61,10 @@ curate: ## Stage 2: failed traces in, a versioned dataset and held-out set out
 
 train: ## Stage 3: stop serving, train a LoRA adapter, restart serving. Only when TRAIN_MIN_EXAMPLES are new (FORCE=1 to skip)
 	COMPOSE="$(COMPOSE)" scripts/train-handoff.sh
+
+gate: ## Stage 4: score the newest adapter against what is served and record promote or reject
+	$(COMPOSE) --profile pipeline build -q pipeline
+	$(PIPELINE) pipeline.gate.run
 
 test: ## Run every test suite
 	cd api && uv run pytest -q
