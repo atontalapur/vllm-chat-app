@@ -32,6 +32,7 @@ help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 up: ## Start the stack and wait until the api is healthy
+	@mkdir -p "$${DATA_PATH:-data}/adapters"
 	$(COMPOSE) up -d --build --wait api ui prometheus grafana
 
 down: ## Stop the stack, keeping its volumes
