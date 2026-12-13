@@ -1,0 +1,8 @@
+# For the images built from the repo root (pipeline, trainer). Without this
+# the whole of data/, model cache and adapters included, is sent to the
+# daemon on every build.
+data/
+.git/
+**/__pycache__/
+**/.venv/
+.env

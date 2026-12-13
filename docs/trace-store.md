@@ -344,5 +344,6 @@ different rubrics will be silently comparable.
 
 - `docs/spikes/s0-3-logprob-shape.md` — where the chunk shapes and the proxy formula come from
 - `docs/architecture.md` — where this sits in the request path
+- `docs/run-registry.md` — the other tables in this database
 - `docs/pipeline-plan.md` — Sprint 1, and what consumes these rows next
 - `api/app/tracing.py`, `api/app/trace_store.py` — the implementation, commented at the same level as this document

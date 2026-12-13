@@ -192,6 +192,11 @@ services:
       CURATE_MAX_JUDGE_SCORE: "${CURATE_MAX_JUDGE_SCORE-1.0}"
       CURATE_REGENERATE_WINDOW_S: "${CURATE_REGENERATE_WINDOW_S-300}"
       CURATE_SIGNALS: "${CURATE_SIGNALS-thumbs_down}"
+      CURATE_MAX_PROMPT_CHARS: "${CURATE_MAX_PROMPT_CHARS-4000}"
+      CURATE_DUPLICATE_SIMILARITY: "${CURATE_DUPLICATE_SIMILARITY-0.93}"
+      CURATE_CONTAMINATION_SIMILARITY: "${CURATE_CONTAMINATION_SIMILARITY-0.80}"
+      CURATE_EVAL_SETS: "${CURATE_EVAL_SETS-pipeline/eval/worldcup-v1.jsonl,pipeline/eval/general-v1.jsonl}"
+      HOLDOUT_FRACTION: "${HOLDOUT_FRACTION-0.25}"
       # Corrections are checked by the rubric judge: the base model, pinned by
       # name, the same ruler the eval uses. CORRECT_VERIFY=off stores them
       # unverified, which export refuses.
@@ -199,9 +204,68 @@ services:
       JUDGE_MODEL: ${MODEL_ID:-Qwen/Qwen2.5-7B-Instruct}
       CORRECT_VERIFY: ${CORRECT_VERIFY:-on}
       BANK: ${BANK:-pipeline/bank/worldcup-bank-v1.jsonl}
+      DATA_DIR: /data
+    volumes:
+      # Datasets, the held-out set and, later, adapters. On the host so they
+      # outlive the container and can be read without one.
+      # DATA_PATH points it elsewhere, for a trial run that should not touch
+      # the real datasets.
+      - ${DATA_PATH:-./data}:/data
     depends_on:
       db-migrate:
         condition: service_completed_successfully
+    restart: "no"
+
+  # Stage 3. A job, not a service: `make train` runs it and it exits. It needs
+  # the whole card, so serving is stopped around it (docs/gpu-handoff.md).
+  trainer:
+    build:
+      context: .
+      dockerfile: pipeline/train/Dockerfile
+    profiles: ["train"]
+    environment:
+      TRAIN_BASE_MODEL: ${TRAIN_BASE_MODEL:-${MODEL_ID:-Qwen/Qwen2.5-7B-Instruct}}
+      # Unset means the default in pipeline/train/config.py.
+      TRAIN_QUANTIZE: ${TRAIN_QUANTIZE:-}
+      TRAIN_EPOCHS: ${TRAIN_EPOCHS:-}
+      TRAIN_LEARNING_RATE: ${TRAIN_LEARNING_RATE:-}
+      TRAIN_LORA_R: ${TRAIN_LORA_R:-}
+      TRAIN_LORA_ALPHA: ${TRAIN_LORA_ALPHA:-}
+      TRAIN_LORA_DROPOUT: ${TRAIN_LORA_DROPOUT:-}
+      TRAIN_TARGET_MODULES: ${TRAIN_TARGET_MODULES:-}
+      TRAIN_BATCH_SIZE: ${TRAIN_BATCH_SIZE:-}
+      TRAIN_GRAD_ACCUM: ${TRAIN_GRAD_ACCUM:-}
+      TRAIN_MAX_LENGTH: ${TRAIN_MAX_LENGTH:-}
+      TRAIN_SEED: ${TRAIN_SEED:-}
+      # Train only when this many new examples have been exported since the
+      # newest adapter. FORCE=1 make train skips the check.
+      TRAIN_MIN_EXAMPLES: ${TRAIN_MIN_EXAMPLES:-20}
+      TRAIN_FORCE: ${FORCE:-}
+      # The run registry, as the batch role (migration 0007).
+      TRAIN_DB_URL: "postgresql://curator:${CURATOR_DB_PASSWORD:?set CURATOR_DB_PASSWORD in .env}@postgres:5432/traces"
+      # What the box costs. Recorded per run as wall clock times this. Empty
+      # leaves the cost empty.
+      GPU_USD_PER_HOUR: ${GPU_USD_PER_HOUR:-}
+      DATA_DIR: /data
+      # The base weights vLLM already downloaded. Read-only and offline: the
+      # trainer trains on exactly what is served, and cannot fetch another.
+      HF_HOME: /hf-cache
+      HF_HUB_OFFLINE: "1"
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - hf-cache:/hf-cache:ro
+      - ${DATA_PATH:-./data}:/data
+    ipc: host
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     restart: "no"
 
   prometheus:

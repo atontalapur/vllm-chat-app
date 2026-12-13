@@ -36,3 +36,16 @@ services:
       JUDGE_MODEL: ${LOCAL_MODEL_ID:-llama3.1:latest}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+  # A smoke run of the training code on CPU: a 135M model, unquantised, a few
+  # minutes. It proves the plumbing (dataset in, adapter and manifest out),
+  # not the result. The model is downloaded into the data directory.
+  trainer:
+    deploy: !reset null
+    environment:
+      TRAIN_BASE_MODEL: ${LOCAL_TRAIN_BASE_MODEL:-HuggingFaceTB/SmolLM2-135M-Instruct}
+      TRAIN_QUANTIZE: "0"
+      HF_HOME: /data/hf-cache
+      HF_HUB_OFFLINE: "0"
+    volumes: !override
+      - ${DATA_PATH:-./data}:/data
