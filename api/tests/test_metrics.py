@@ -54,6 +54,26 @@ def test_every_failure_reason_is_exported_before_it_ever_happens() -> None:
         assert f'trace_drops_total{{reason="{reason}"}}' in exported
 
 
+def test_every_signal_kind_is_exported_before_it_ever_happens() -> None:
+    """Same reasoning as the loss counters: a flat zero, not "No data"."""
+    from app.tracing import SIGNAL_KINDS
+
+    exported = generate_latest(REGISTRY).decode()
+
+    for kind in SIGNAL_KINDS:
+        assert f'failure_signals_total{{kind="{kind}"}}' in exported
+
+
+def test_signal_kinds_match_the_migration() -> None:
+    """A kind the table rejects would only fail at write time, on the box."""
+    from app.tracing import SIGNAL_KINDS
+
+    sql = (DASHBOARD.parents[3] / "pipeline/db/migrations/0003_failure_signals.sql").read_text()
+    check = sql[sql.index("CHECK (kind IN") : sql.index("-- Short free text")]
+
+    assert tuple(re.findall(r"'([a-z_]+)'", check)) == SIGNAL_KINDS
+
+
 def test_metrics_endpoint_needs_no_api_key(client: TestClient) -> None:
     """Prometheus holds no credentials; a 401 here is a dashboard that never fills."""
     assert client.get("/metrics").status_code == 200

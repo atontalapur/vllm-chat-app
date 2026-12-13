@@ -42,8 +42,14 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from app.logging import logger
-from app.metrics import TRACE_DROPS, TRACE_FAILURES, TRACE_QUEUE_DEPTH, TRACES_WRITTEN
-from app.tracing import Trace
+from app.metrics import (
+    FAILURE_SIGNALS,
+    TRACE_DROPS,
+    TRACE_FAILURES,
+    TRACE_QUEUE_DEPTH,
+    TRACES_WRITTEN,
+)
+from app.tracing import FailureSignal, Trace
 
 # ON CONFLICT with no target, deliberately. Naming one — `ON CONFLICT
 # (request_id)` — requires SELECT privilege on that column, and Postgres
@@ -67,6 +73,30 @@ INSERT INTO traces (
 ON CONFLICT DO NOTHING
 """
 
+# Same untargeted form, for the same reason. Here a conflict is expected: the
+# table is unique on (request_id, kind), so a second thumbs-down on one answer
+# lands on this clause and is dropped.
+_INSERT_SIGNAL = """
+INSERT INTO failure_signals (request_id, kind, detail)
+VALUES (%s, %s, %s)
+ON CONFLICT DO NOTHING
+"""
+
+
+def _statement(item: Trace | FailureSignal) -> tuple[str, tuple[object, ...]]:
+    if isinstance(item, FailureSignal):
+        return _INSERT_SIGNAL, (item.request_id, item.kind, item.detail)
+    return _INSERT, (
+        item.request_id,
+        item.model,
+        Jsonb(item.messages),
+        item.response,
+        item.mean_logprob,
+        item.min_logprob,
+        item.n_tokens,
+        item.finish_reason,
+    )
+
 
 class TraceStore:
     """Queue in front of Postgres, drained by one background task.
@@ -79,7 +109,7 @@ class TraceStore:
 
     def __init__(self, dsn: str, queue_size: int, write_timeout_s: float) -> None:
         self._dsn = dsn
-        self._queue: asyncio.Queue[Trace] = asyncio.Queue(maxsize=queue_size)
+        self._queue: asyncio.Queue[Trace | FailureSignal] = asyncio.Queue(maxsize=queue_size)
         self._write_timeout_s = write_timeout_s
         self._pool: AsyncConnectionPool | None = None
         self._worker: asyncio.Task[None] | None = None
@@ -162,20 +192,32 @@ class TraceStore:
     def submit(self, trace: Trace) -> None:
         """Hand a finished trace to the writer. Returns immediately, never raises.
 
-        This is the only method the request path calls.
+        One of the two methods the request path calls.
         """
+        self._enqueue(trace)
+
+    def submit_signal(self, signal: FailureSignal) -> None:
+        """Hand a failure signal to the writer. Returns immediately, never raises.
+
+        The observation is counted here, before the queue, so the failure rate
+        on the dashboard does not depend on the store being up.
+        """
+        FAILURE_SIGNALS.labels(kind=signal.kind).inc()
+        self._enqueue(signal)
+
+    def _enqueue(self, item: Trace | FailureSignal) -> None:
         if self._worker is None:
             TRACE_DROPS.labels(reason="disabled").inc()
             return
         try:
-            self._queue.put_nowait(trace)
+            self._queue.put_nowait(item)
         except asyncio.QueueFull:
-            # The store is slower than the traffic. Losing the trace is the
+            # The store is slower than the traffic. Losing the row is the
             # designed outcome; growing memory in the serving container is not.
             TRACE_DROPS.labels(reason="queue_full").inc()
             logger.warning(
                 "trace dropped: writer queue full",
-                extra={"context": {"request_id": trace.request_id}},
+                extra={"context": {"request_id": item.request_id}},
             )
         TRACE_QUEUE_DEPTH.set(self._queue.qsize())
 
@@ -188,8 +230,8 @@ class TraceStore:
                 self._queue.task_done()
                 TRACE_QUEUE_DEPTH.set(self._queue.qsize())
 
-    async def _write(self, trace: Trace) -> None:
-        """Insert one trace. Swallows every failure by design.
+    async def _write(self, trace: Trace | FailureSignal) -> None:
+        """Insert one trace or signal. Swallows every failure by design.
 
         An exception escaping here would kill the worker task and silently end
         all tracing for the life of the process — the failure mode this whole
@@ -201,19 +243,7 @@ class TraceStore:
         try:
             async with asyncio.timeout(self._write_timeout_s):
                 async with self._pool.connection() as conn:
-                    await conn.execute(
-                        _INSERT,
-                        (
-                            trace.request_id,
-                            trace.model,
-                            Jsonb(trace.messages),
-                            trace.response,
-                            trace.mean_logprob,
-                            trace.min_logprob,
-                            trace.n_tokens,
-                            trace.finish_reason,
-                        ),
-                    )
+                    await conn.execute(*_statement(trace))
         except asyncio.CancelledError:
             # Shutdown, not a write failure. Let it propagate or aclose() hangs.
             raise
@@ -241,7 +271,10 @@ class TraceStore:
                 extra={"context": {"request_id": trace.request_id, "error": str(exc)}},
             )
         else:
-            TRACES_WRITTEN.inc()
+            # Signals are counted at observation, in submit_signal. Counting
+            # them here too would make "written" outrun the request rate.
+            if isinstance(trace, Trace):
+                TRACES_WRITTEN.inc()
 
     async def __aenter__(self) -> TraceStore:
         await self.start()

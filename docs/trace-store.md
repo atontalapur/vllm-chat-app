@@ -77,7 +77,7 @@ One row per completed request, in `traces`
 | Case | Why |
 |---|---|
 | 401, 413, 422 | Rejected before reaching the model; there is no response to trace |
-| 502 (upstream unreachable) | No response either. An empty row would be noise in the curation query |
+| 502 (upstream unreachable) | No response either. An empty row would be noise in the curation query. It leaves an `upstream_error` signal instead |
 | Client disconnected mid-stream | A partial answer the user never saw, with no `finish_reason`, is not a training example |
 | The prompt's own logprobs | `prompt_logprobs` is rejected by vLLM when streaming, and is not wanted |
 
@@ -90,11 +90,16 @@ and kind:
 | Kind | Meaning | Written by |
 |---|---|---|
 | `thumbs_down` | The user rated the answer down | S1-7 |
-| `upstream_error` | The model server refused or could not be reached. The user got a 502 | S1-6 |
-| `stream_interrupted` | The connection dropped after tokens were sent | S1-6 |
-| `truncated` | Generation ended on `finish_reason: length` | S1-6 |
+| `upstream_error` | The model server refused, could not be reached, or sent nothing. Connect timeouts included. The user got a 502 | the api, since S1-6 |
+| `stream_interrupted` | The upstream connection dropped after tokens were sent. The partial trace is still written | the api, since S1-6 |
+| `truncated` | Generation ended on `finish_reason: length`. The trace is still written | the api, since S1-6 |
 
-The table exists as of migration `0003`. Nothing writes to it until S1-6 and S1-7 land.
+Signals go through the same bounded queue and worker as traces, so the rule above holds
+for them too: a failed request is never made slower or more broken by recording that it
+failed. `failure_signals_total{kind}` counts each one when the api observes it, before the
+queue, so the failure rate stays visible while the store is down. Whether the row was then
+stored shows on the same `trace_write_failures_total` and `trace_drops_total` counters as
+traces. `thumbs_down` has no writer until S1-7.
 
 `request_id` is not a foreign key. A 502 leaves a signal and no trace, and a rating can
 arrive for a trace that was dropped. Curation joins the two tables and discards orphans.

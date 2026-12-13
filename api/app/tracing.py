@@ -60,6 +60,34 @@ class Trace:
     finish_reason: str | None
 
 
+# Every kind the failure_signals table accepts, in the order of its CHECK
+# constraint (pipeline/db/migrations/0003_failure_signals.sql). The metrics
+# module pre-declares one series per entry, so the two cannot drift apart
+# without a test noticing.
+SIGNAL_KINDS = ("thumbs_down", "upstream_error", "stream_interrupted", "truncated")
+
+# Longest `detail` stored. It is a note for a human reading the row, and an
+# upstream error body can be arbitrarily large.
+_MAX_DETAIL_CHARS = 300
+
+
+@dataclass(frozen=True)
+class FailureSignal:
+    """One observed reason to doubt a request, ready for `failure_signals`.
+
+    `detail` never carries conversation text: the api cannot read signals
+    back, but the people who can should not find prompts in an error column.
+    """
+
+    request_id: str
+    kind: str
+    detail: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.detail is not None and len(self.detail) > _MAX_DETAIL_CHARS:
+            object.__setattr__(self, "detail", self.detail[:_MAX_DETAIL_CHARS])
+
+
 def parse_data_line(line: str) -> dict[str, Any] | None:
     """Return the JSON object in an SSE `data:` line, or None.
 
@@ -100,6 +128,11 @@ class StreamAccumulator:
     chunks_observed: int = 0
     n_tokens: int = 0
     finish_reason: str | None = None
+    # Set by the proxy when the upstream connection drops after tokens were
+    # sent. The generator still ends cleanly in that case, having sent the
+    # client an error event, so this flag is the only way the caller can tell
+    # a finished answer from half of one.
+    interrupted: bool = False
     _text: list[str] = field(default_factory=list)
     _logprob_sum: float = 0.0
     _min_logprob: float | None = None

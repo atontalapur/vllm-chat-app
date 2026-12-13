@@ -160,4 +160,6 @@ async def stream_chat(
                 }
             },
         )
+        if accumulator is not None:
+            accumulator.interrupted = True
         yield _ERROR_EVENT.format(detail="model server connection lost mid-stream")
