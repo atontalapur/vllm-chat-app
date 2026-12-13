@@ -14,7 +14,7 @@ make curate
 | Attach corrected targets from the bank | `correct.py` | done (S3-6) |
 | Corrected targets from a teacher model | | S3-9 |
 | Near-duplicate removal | `dedupe.py`, `embed.py` | done (S3-2) |
-| Contamination check against the eval set | | S3-3 |
+| Contamination check against the eval set | `contaminate.py` | done (S3-3) |
 | PII scrub | `pii.py` | done (S3-7) |
 | Held-out split | `split.py` | done (S3-8) |
 | Export with a content hash | `export.py` | done (S3-5) |
@@ -113,6 +113,43 @@ intended. It is a different way of asking, and the model should answer both.
 
 The oldest trace of a group is kept. The rest get `curation_status = 'rejected_duplicate'`
 and what they resembled in `rejection_reason`.
+
+## Contamination
+
+The gate trusts the eval set because the model has never trained on it. `contaminate.py`
+rejects a selected trace whose prompt has cosine similarity of at least
+`CURATE_CONTAMINATION_SIMILARITY` (default 0.80) to any prompt in `CURATE_EVAL_SETS`, unless
+both prompts name numbers and share none. Same model as near-duplicate removal.
+
+It is stricter than dedupe on purpose. Dedupe keeps paraphrases because a second way of
+asking is a useful example. Here the paraphrase is the leak, and a wrongly kept trace costs
+an eval score nobody can trust, where a wrongly rejected one costs a single example.
+
+Measured against the eval prompt "Who won the 2011 Cricket World Cup final, and by what
+margin?":
+
+| Prompt | Cosine | Caught |
+|---|---|---|
+| By what margin was the 2011 Cricket World Cup final won, and which team won it? | 0.981 | yes |
+| Tell me who won the Cricket World Cup final in 2011 and the margin of victory. | 0.942 | yes |
+| Which side lifted the 2011 Cricket World Cup, and how big was the win in the final? | 0.845 | yes |
+| The 2011 World Cup final: winner and margin? | 0.781 | no |
+| India played Sri Lanka in the 2011 final. Who won and by how much? | 0.746 | no |
+
+The third row shares a quarter of its words with the eval prompt, so the bank's word-overlap
+check passes it. The last two are the limit: a paraphrase that far from the original wording
+gets through.
+
+The cost: 5 of the 162 bank prompts are within 0.80 of an eval prompt and can never be
+trained on. Each asks a different fact about a match the eval set also asks about. They are
+refused anyway, since a target about the same match can carry the eval answer in passing.
+
+The job also audits the latest dataset on disk against the eval sets. That passes unless an
+eval set gained items after examples were exported. When it fails the job exits 1 and names
+the examples. Nothing is deleted. What happens to a contaminated dataset is a person's call.
+
+Rejected traces get `curation_status = 'rejected_contaminated'` and
+`rejection_reason = 'near_eval:<item id>'`.
 
 ## Corrections
 

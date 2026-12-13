@@ -156,6 +156,47 @@ expect "rewordings collapse onto the oldest, another year does not" \
   "first=kept held=near_held_out:held-1 next-cup=kept reordered=near_trace:first reworded=near_trace:first unrelated=kept"
 expect "a second run finds nothing more" "$(run_job dedupe -v "$dup_dir:/data" | field "['rejected']")" "0"
 
+# Contamination (S3-3). wc-001 asks "Who won the 2011 Cricket World Cup final,
+# and by what margin?". The planted trace asks it in other words.
+# 'other-year' scores 0.947 against the eval set's 2022 T20 final question and
+# is a different fact, so it must be kept.
+admin <<'SQL'
+TRUNCATE corrections, failure_signals, traces;
+INSERT INTO traces (request_id, model, messages, response, finish_reason, curation_status, created_at) VALUES
+  ('paraphrase', 'm', '[{"role":"user","content":"Which side lifted the 2011 Cricket World Cup, and how big was the win in the final?"}]', 'x', 'stop', 'selected', now() - interval '3 minutes'),
+  ('other-year', 'm', '[{"role":"user","content":"Who won the 2021 T20 World Cup final, and by what margin?"}]', 'x', 'stop', 'selected', now() - interval '2 minutes'),
+  ('clean',      'm', '[{"role":"user","content":"Who took the first hat-trick in a World Cup?"}]', 'x', 'stop', 'selected', now());
+SQL
+out=$(run_job contaminate -v "$dup_dir:/data")
+expect "the paraphrase of an eval prompt is caught, by item" \
+  "$(echo "$out" | field "['matches']['paraphrase']['eval_item']")" '"wc-001"'
+expect "only the paraphrase is rejected" \
+  "$(admin -c "SELECT string_agg(request_id || '=' || COALESCE(rejection_reason, 'kept'), ' ' ORDER BY request_id) FROM traces")" \
+  "clean=kept other-year=kept paraphrase=near_eval:wc-001"
+expect "its status says why" \
+  "$(admin -c "SELECT curation_status FROM traces WHERE request_id = 'paraphrase'")" "rejected_contaminated"
+
+# The audit: a dataset already on disk that holds an eval question.
+audit_dir=$(mktemp -d)
+chmod 777 "$audit_dir"
+trap 'rm -rf "$dup_dir" "$audit_dir"' EXIT
+python3 - "$audit_dir" <<'AUDIT'
+import hashlib, json, pathlib, sys
+d = pathlib.Path(sys.argv[1]) / "datasets" / "ds-20260101T000000Z-planted0"
+d.mkdir(parents=True)
+row = {"messages": [{"role": "user", "content": "By what margin was the 2011 Cricket World Cup final won, and which team won it?"},
+                    {"role": "assistant", "content": "India, by 6 wickets."}],
+       "meta": {"prompt_hash": "0" * 64, "request_id": "r", "item_id": None, "source": "bank"}}
+raw = (json.dumps(row, sort_keys=True) + "\n").encode()
+(d / "train.jsonl").write_bytes(raw)
+(d / "manifest.json").write_text(json.dumps({"train_sha256": hashlib.sha256(raw).hexdigest()}))
+AUDIT
+if run_job contaminate -v "$audit_dir:/data" >/dev/null 2>&1; then
+  echo "FAIL the audit passed a dataset that holds an eval question" >&2
+  exit 1
+fi
+echo "ok   a dataset holding an eval question fails the audit"
+
 # Corrections (S3-6). No model server here, so verification is off and the
 # rows must come out unverified. The judged path is covered by unit tests
 # with a stub judge.
@@ -194,7 +235,7 @@ echo "ok   curator can verify a correction but not rewrite or delete one"
 # here to verify them. Files go to a throwaway directory, never ./data.
 out_dir=$(mktemp -d)
 chmod 777 "$out_dir"
-trap 'rm -rf "$dup_dir" "$out_dir"' EXIT
+trap 'rm -rf "$dup_dir" "$audit_dir" "$out_dir"' EXIT
 admin <<'SQL'
 TRUNCATE corrections, failure_signals, traces;
 INSERT INTO traces (request_id, model, messages, response, finish_reason, curation_status, created_at) VALUES

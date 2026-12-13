@@ -194,6 +194,8 @@ services:
       CURATE_SIGNALS: "${CURATE_SIGNALS-thumbs_down}"
       CURATE_MAX_PROMPT_CHARS: "${CURATE_MAX_PROMPT_CHARS-4000}"
       CURATE_DUPLICATE_SIMILARITY: "${CURATE_DUPLICATE_SIMILARITY-0.93}"
+      CURATE_CONTAMINATION_SIMILARITY: "${CURATE_CONTAMINATION_SIMILARITY-0.80}"
+      CURATE_EVAL_SETS: "${CURATE_EVAL_SETS-pipeline/eval/worldcup-v1.jsonl}"
       HOLDOUT_FRACTION: "${HOLDOUT_FRACTION-0.25}"
       # Corrections are checked by the rubric judge: the base model, pinned by
       # name, the same ruler the eval uses. CORRECT_VERIFY=off stores them
