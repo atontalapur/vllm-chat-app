@@ -9,4 +9,17 @@ description = "Batch jobs of the fine-tuning loop"
 requires-python = ">=3.12"
 dependencies = [
     "psycopg[binary]>=3.2",
+    # Embeddings for near-duplicate and contamination checks. CPU only.
+    "sentence-transformers>=5.0",
+    "torch>=2.6",
 ]
+
+# On Linux, which is what the image is, torch comes from the CPU-only index:
+# a fifth of the size of the default build, and unable to touch the GPU.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
