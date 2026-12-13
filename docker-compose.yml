@@ -216,6 +216,46 @@ services:
         condition: service_completed_successfully
     restart: "no"
 
+  # Stage 3. A job, not a service: `make train` runs it and it exits. It needs
+  # the whole card, so serving is stopped around it (docs/gpu-handoff.md).
+  trainer:
+    build:
+      context: .
+      dockerfile: pipeline/train/Dockerfile
+    profiles: ["train"]
+    environment:
+      TRAIN_BASE_MODEL: ${TRAIN_BASE_MODEL:-${MODEL_ID:-Qwen/Qwen2.5-7B-Instruct}}
+      # Unset means the default in pipeline/train/config.py.
+      TRAIN_QUANTIZE: ${TRAIN_QUANTIZE:-}
+      TRAIN_EPOCHS: ${TRAIN_EPOCHS:-}
+      TRAIN_LEARNING_RATE: ${TRAIN_LEARNING_RATE:-}
+      TRAIN_LORA_R: ${TRAIN_LORA_R:-}
+      TRAIN_LORA_ALPHA: ${TRAIN_LORA_ALPHA:-}
+      TRAIN_LORA_DROPOUT: ${TRAIN_LORA_DROPOUT:-}
+      TRAIN_TARGET_MODULES: ${TRAIN_TARGET_MODULES:-}
+      TRAIN_BATCH_SIZE: ${TRAIN_BATCH_SIZE:-}
+      TRAIN_GRAD_ACCUM: ${TRAIN_GRAD_ACCUM:-}
+      TRAIN_MAX_LENGTH: ${TRAIN_MAX_LENGTH:-}
+      TRAIN_SEED: ${TRAIN_SEED:-}
+      DATA_DIR: /data
+      # The base weights vLLM already downloaded. Read-only and offline: the
+      # trainer trains on exactly what is served, and cannot fetch another.
+      HF_HOME: /hf-cache
+      HF_HUB_OFFLINE: "1"
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - hf-cache:/hf-cache:ro
+      - ${DATA_PATH:-./data}:/data
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: "no"
+
   prometheus:
     image: prom/prometheus:v3.1.0
     volumes:

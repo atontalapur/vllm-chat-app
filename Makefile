@@ -26,7 +26,7 @@ EVAL_SET ?= pipeline/eval/worldcup-v1.jsonl
 # Send only the first N bank prompts. Empty sends all of them.
 CAPTURE_LIMIT ?=
 
-.PHONY: help up down bank-check capture curate test lint
+.PHONY: help up down bank-check capture curate train test lint
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -57,6 +57,11 @@ curate: ## Stage 2: failed traces in, a versioned dataset and held-out set out
 	$(PIPELINE) pipeline.curate.contaminate
 	$(PIPELINE) pipeline.curate.correct
 	$(PIPELINE) pipeline.curate.export
+
+train: ## Stage 3: the newest dataset in, a LoRA adapter out
+	@mkdir -p "$${DATA_PATH:-data}"
+	$(COMPOSE) --profile train build -q trainer
+	$(COMPOSE) --profile train run --rm --no-deps --user "$$(id -u):$$(id -g)" trainer
 
 test: ## Run every test suite
 	cd api && uv run pytest -q

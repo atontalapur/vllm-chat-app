@@ -1,0 +1,84 @@
+# Train
+
+Stage 3 of the loop. The newest dataset goes in, a LoRA adapter comes out.
+
+```
+make train
+```
+
+| File | Does |
+|---|---|
+| `config.py` | Settings from `TRAIN_*`, and the adapter directory layout. Standard library, unit-tested |
+| `qlora.py` | The job: TRL `SFTTrainer` with a PEFT `LoraConfig` over a 4-bit base model |
+| `Dockerfile`, `pyproject.toml`, `uv.lock` | The `trainer` image. Separate from the pipeline image, which pins CPU-only torch |
+
+## What it does
+
+1. Finds the newest dataset under `data/datasets/` and checks `train.jsonl` against the hash
+   in its manifest. A mismatch stops the run.
+2. Loads the base model in 4-bit NF4 (QLoRA) and trains a LoRA adapter on the `messages` of
+   every example. `meta` is not shown to the model.
+3. Writes `data/adapters/ad-<utc time>-<first 8 of the weights' sha256>/`.
+
+Each adapter is trained from the base model on the whole cumulative dataset. Adapters are
+never stacked.
+
+## The adapter directory
+
+```
+data/adapters/ad-20261210T204757Z-70068ce3/
+  adapter_model.safetensors   the weights; the name ends in the start of their hash
+  adapter_config.json         PEFT's own config, which vLLM reads
+  manifest.json               lineage and measurements
+```
+
+`manifest.json` records the dataset's name and hash, the base model, every hyperparameter,
+and what the run measured: final training loss, steps, wall clock, device, peak GPU memory
+and library versions. It is written into a scratch directory that is renamed into place at
+the end, so a half-trained adapter never appears under an adapter name. A failed run removes
+its own scratch directory. Nothing deletes or overwrites a published adapter.
+
+## Settings
+
+All optional. Defaults are in `config.py` and listed in `.env.example`.
+
+| Variable | Default | |
+|---|---|---|
+| `TRAIN_BASE_MODEL` | `MODEL_ID` | Train on the model that is served |
+| `TRAIN_EPOCHS` | 3 | |
+| `TRAIN_LEARNING_RATE` | 2e-4 | Cosine schedule, 10% warmup |
+| `TRAIN_LORA_R` / `TRAIN_LORA_ALPHA` / `TRAIN_LORA_DROPOUT` | 16 / 32 / 0.05 | |
+| `TRAIN_TARGET_MODULES` | `all-linear` | Or a comma list such as `q_proj,v_proj` |
+| `TRAIN_BATCH_SIZE` / `TRAIN_GRAD_ACCUM` | 4 / 1 | |
+| `TRAIN_MAX_LENGTH` | 1024 | Tokens. Longer examples are truncated |
+| `TRAIN_SEED` | 42 | |
+| `TRAIN_QUANTIZE` | 1 | 0 only for the CPU smoke run |
+
+## Choices
+
+- **Loss covers the whole conversation**, prompt included. Assistant-only loss needs
+  generation markers in the chat template and Qwen2.5's has none.
+- **No checkpoints and no tracker.** One adapter per run, saved once. The manifest is the
+  record.
+- **Offline on the box.** The trainer mounts vLLM's weight cache read-only with
+  `HF_HUB_OFFLINE=1`, so it trains on the weights being served and cannot fetch others.
+- **The image is large** (9.6 GB on arm64) because torch's CUDA build ships its own CUDA
+  libraries. CI validates the compose file but does not build this image.
+
+## Smoke run on a laptop
+
+`LOCAL=1 make train` runs the same code on CPU with `HuggingFaceTB/SmolLM2-135M-Instruct`,
+unquantised. It proves the plumbing, not the result. From the run on 2026-12-10, on the
+29-example dataset `ds-20261209T180800Z-2f2eec28`:
+
+```
+$ DATA_PATH=<scratch dir> LOCAL=1 make train
+  "name": "ad-20261210T204757Z-70068ce3",
+  "base_model": "HuggingFaceTB/SmolLM2-135M-Instruct",
+  "metrics": { "train_loss": 2.3107, "steps": 24, "wall_clock_s": 234.8, "device": "cpu" }
+```
+
+## Not yet measured
+
+The 7B QLoRA run on the 3090: training time, peak VRAM, and whether it fits beside vLLM.
+That needs a session on the GPU box. Until then no number for it appears anywhere.
