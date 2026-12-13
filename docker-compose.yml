@@ -230,6 +230,8 @@ services:
       GATE_TARGET_SET: "${GATE_TARGET_SET-pipeline/eval/worldcup-v1.jsonl}"
       GATE_ADAPTER: ${GATE_ADAPTER:-}
       GATE_CANDIDATE_MODEL: ${GATE_CANDIDATE_MODEL:-}
+      # Stage 5. off keeps the registry and makes no call to the server.
+      SERVE_LOAD: ${SERVE_LOAD:-on}
       DATA_DIR: /data
     volumes:
       # Datasets, the held-out set and, later, adapters. On the host so they
