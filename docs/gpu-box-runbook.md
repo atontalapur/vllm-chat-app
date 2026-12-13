@@ -65,6 +65,9 @@ cp .env.example .env
 #   API_DB_PASSWORD             openssl rand -hex 16
 #                               The api's INSERT-only role for the trace store, created
 #                               by migration 0002. db-migrate refuses to run without it
+#   CURATOR_DB_PASSWORD         openssl rand -hex 16
+#                               The curation job's role, created by migration 0004.
+#                               db-migrate refuses to run without it
 #                               and api never starts. Keep it hex: it goes into a
 #                               connection URL, where a URL-special character would
 #                               need escaping.

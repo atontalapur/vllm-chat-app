@@ -26,7 +26,7 @@ EVAL_SET ?= pipeline/eval/worldcup-v1.jsonl
 # Send only the first N bank prompts. Empty sends all of them.
 CAPTURE_LIMIT ?=
 
-.PHONY: help up down bank-check capture test lint
+.PHONY: help up down bank-check capture curate test lint
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -43,6 +43,9 @@ bank-check: ## Validate the prompt bank and its distance from the eval set
 capture: bank-check ## Stage 1: replay the bank through the api and rate wrong answers down
 	$(JOB) pipeline/capture/inject.py --bank $(BANK) --eval-set $(EVAL_SET) \
 		$(if $(CAPTURE_LIMIT),--limit $(CAPTURE_LIMIT)) --out data/capture/last-run.json
+
+curate: ## Stage 2: select failed traces for correction
+	$(COMPOSE) --profile pipeline run --rm --build pipeline python -m pipeline.curate.select
 
 test: ## Run every test suite
 	cd api && uv run pytest -q

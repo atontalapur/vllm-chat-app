@@ -162,6 +162,8 @@ services:
       # Read by 0002 to create the api's INSERT-only role. The migration runner
       # passes it to psql as a variable; it is never stored in a migration file.
       API_DB_PASSWORD: "${API_DB_PASSWORD:?set API_DB_PASSWORD in .env}"
+      # Read by 0004 to create the curation job's role.
+      CURATOR_DB_PASSWORD: "${CURATOR_DB_PASSWORD:?set CURATOR_DB_PASSWORD in .env - generate one with openssl rand -hex 16}"
     volumes:
       - ./pipeline/db/migrations:/migrations:ro
       - ./pipeline/db/migrate.sh:/migrate.sh:ro
@@ -169,6 +171,30 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    restart: "no"
+
+  # Batch jobs of the fine-tuning loop: curation now, more as the stages land.
+  # Behind a profile, so a plain `docker compose up` never starts it; the
+  # Makefile runs one job at a time with `run --rm`. Not a service in the
+  # sense the others are: it has no port, no healthcheck and no restart.
+  pipeline:
+    build:
+      context: .
+      dockerfile: pipeline/Dockerfile
+    profiles: ["pipeline"]
+    environment:
+      # Connects as curator (migration 0004): reads traces and signals,
+      # updates curation bookkeeping columns, nothing else.
+      CURATE_DB_URL: "postgresql://curator:${CURATOR_DB_PASSWORD:?set CURATOR_DB_PASSWORD in .env}@postgres:5432/traces"
+      # Selection thresholds. An empty value switches that reason off. See
+      # pipeline/curate/select.py for what each one means.
+      CURATE_MAX_MEAN_LOGPROB: "${CURATE_MAX_MEAN_LOGPROB--0.7}"
+      CURATE_MAX_JUDGE_SCORE: "${CURATE_MAX_JUDGE_SCORE-1.0}"
+      CURATE_REGENERATE_WINDOW_S: "${CURATE_REGENERATE_WINDOW_S-300}"
+      CURATE_SIGNALS: "${CURATE_SIGNALS-thumbs_down}"
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
     restart: "no"
 
   prometheus:

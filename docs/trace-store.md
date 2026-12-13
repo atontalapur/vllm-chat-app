@@ -70,7 +70,8 @@ One row per completed request, in `traces`
 | `n_tokens` | the stream | Tokens that carried a logprob |
 | `finish_reason` | the stream | `stop` or `length` |
 | `judge_score` | — | Null until Sprint 2 scores it |
-| `curation_status` | — | Null until Sprint 3 processes it. Null is how the curation query finds new work |
+| `curation_status` | — | Null until curation selects it. Null is how the selection query finds new work |
+| `selection_reasons` | — | Why curation selected it, e.g. `{low_logprob,thumbs_down}`. See `pipeline/curate/README.md` |
 
 ### What is deliberately *not* written
 
@@ -251,6 +252,7 @@ All in `.env`; see `.env.example`.
 | `TRACE_QUEUE_SIZE` | `500` | Traces that may wait for the writer. ~50KB each at the 48k-char request cap, so roughly 25MB at the ceiling |
 | `TRACE_WRITE_TIMEOUT_S` | `5.0` | Ceiling on one write, and on the startup connect. libpq treats a connect timeout under 2s as 2s |
 | `API_DB_PASSWORD` | — | Password for `api_writer`. Separate from `POSTGRES_PASSWORD`, which owns the table |
+| `CURATOR_DB_PASSWORD` | — | Password for `curator`, the curation job's role. Required since migration `0004`: `db-migrate` refuses to run without it |
 
 Turning tracing off entirely is unsetting `TRACE_DB_URL`. The api logs
 `trace store disabled: no DSN configured` at boot and serves chat unchanged.
