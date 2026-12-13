@@ -15,7 +15,7 @@ make curate
 | Corrected targets from a teacher model | | S3-9 |
 | Near-duplicate removal | | S3-2 |
 | Contamination check against the eval set | | S3-3 |
-| PII scrub | | S3-7 |
+| PII scrub | `pii.py` | module done (S3-7), called by export (S3-5) |
 | Held-out split | | S3-8 |
 | Export with a content hash | | S3-5 |
 
@@ -109,6 +109,28 @@ needs the model server up.
 `CORRECT_VERIFY=off` skips steps 3 and 4 and stores corrections with `verified = false`.
 It exists so CI can check the database half without a model. Export takes verified rows
 only.
+
+## PII scrub
+
+`pii.scrub(text)` replaces personal data with a placeholder and returns a count per kind.
+Export runs it on every prompt and target. The trace in Postgres is not changed: the store
+keeps what the user sent, and the dataset is the copy that leaves the box.
+
+| Kind | Placeholder | Caught by |
+|---|---|---|
+| email | `[EMAIL]` | `local@domain.tld` shape |
+| phone | `[PHONE]` | 10 to 15 digits written as a phone number: a leading `+`, or groups joined by spaces, dots, dashes or brackets |
+| card | `[CARD]` | 13 to 19 digits that pass the Luhn check |
+| ip | `[IP]` | IPv4 with every part 0-255, and IPv6 |
+| key | `[KEY]` | known credential prefixes (`sk-`, `ghp_`, `AKIA`, `xoxb-`, `AIza`, `Bearer`), and any run of 32+ letters and digits containing both |
+
+It does not catch names, street addresses or dates of birth. Those cannot be recognised by
+shape, and this has to run on the box with no model and no install. Read the output as
+scrubbed of the obvious, not as anonymous.
+
+The number patterns are deliberately narrow, because the domain is made of numbers.
+`pipeline/tests/test_pii.py` pins both directions: 21 planted secrets must go, and scores,
+years, margins and every prompt and gold answer in the bank must come through unchanged.
 
 ## Where it runs
 
