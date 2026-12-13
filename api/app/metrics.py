@@ -81,9 +81,12 @@ ACTIVE_MODEL = Gauge(
     ["model"],
 )
 
-ACTIVE_MODEL_REFRESH_FAILURES = Counter(
-    "active_model_refresh_failures_total",
-    "Lookups of the promoted adapter that failed. The last answer is kept.",
+# Both background readers of the registry count here. A read that fails
+# leaves the previous answer in place, so this is the only sign of it.
+REGISTRY_READ_FAILURES = Counter(
+    "registry_read_failures_total",
+    "Background reads of the run registry that failed, by reader.",
+    ["reader"],
 )
 
 # An adapter the registry says is served but vLLM does not have, which
@@ -92,6 +95,43 @@ ACTIVE_MODEL_REFRESH_FAILURES = Counter(
 ACTIVE_MODEL_FALLBACKS = Counter(
     "active_model_fallbacks_total",
     "Chat requests answered by the base model because the adapter was not loaded.",
+)
+
+# The loop's state, read from the run registry on a timer (loop_metrics.py).
+# Gauges of what the registry holds now, so they are right across an api
+# restart and for runs that happened while the api was down.
+LOOP_DATASET_EXAMPLES = Gauge("loop_dataset_examples", "Training examples in the newest dataset.")
+LOOP_QUEUED_EXAMPLES = Gauge(
+    "loop_queued_examples",
+    "Examples in the newest dataset that the newest adapter was not trained on.",
+)
+LOOP_ADAPTERS = Gauge("loop_adapters", "Adapters in the registry.")
+LOOP_TRAINING_RUNS = Gauge(
+    "loop_training_runs", "Training runs in the registry, by status.", ["status"]
+)
+LOOP_TRAINING_WALL_CLOCK = Gauge(
+    "loop_training_wall_clock_seconds",
+    "Wall clock of the newest successful training run.",
+)
+LOOP_TRAINING_COST = Gauge(
+    "loop_training_gpu_cost_usd", "GPU cost recorded across all training runs."
+)
+LOOP_GATE_DECISIONS = Gauge(
+    "loop_gate_decisions", "Gate decisions in the registry, by decision.", ["decision"]
+)
+LOOP_PROMOTIONS = Gauge("loop_promotions", "Changes to what is served, by kind.", ["kind"])
+LOOP_EVAL_SCORE = Gauge(
+    "loop_eval_score",
+    "Set scores from the newest gate decision.",
+    ["adapter", "set", "side"],
+)
+LOOP_GATE_HELDOUT_DIFFERENCE = Gauge(
+    "loop_gate_heldout_difference",
+    "Candidate minus baseline on held-out failures, newest gate decision.",
+)
+LOOP_GATE_HELDOUT_CI_LOW = Gauge(
+    "loop_gate_heldout_ci_low",
+    "Lower bound of the interval on that difference. Above zero is a pass.",
 )
 
 # Every reason a labelled counter can carry, declared up front.
@@ -108,6 +148,14 @@ ACTIVE_MODEL_FALLBACKS = Counter(
 _FAILURE_REASONS = ("timeout", "database", "unexpected")
 _DROP_REASONS = ("disabled", "queue_full")
 
+for _reader in ("active_model", "loop_metrics"):
+    REGISTRY_READ_FAILURES.labels(reader=_reader)
+for _status in ("running", "succeeded", "failed"):
+    LOOP_TRAINING_RUNS.labels(status=_status)
+for _decision in ("promote", "reject"):
+    LOOP_GATE_DECISIONS.labels(decision=_decision)
+for _kind in ("promote", "rollback"):
+    LOOP_PROMOTIONS.labels(kind=_kind)
 for _rating in ("up", "down"):
     FEEDBACK.labels(rating=_rating)
 for _kind in SIGNAL_KINDS:

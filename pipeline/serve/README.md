@@ -52,7 +52,7 @@ Each trace records the model name that answered it.
 | Metric | Means |
 |---|---|
 | `active_model_info{model}` | What the api is sending upstream. One series at 1 |
-| `active_model_refresh_failures_total` | Registry lookups that failed |
+| `registry_read_failures_total{reader}` | Registry lookups that failed |
 | `active_model_fallbacks_total` | Requests the base model answered because the adapter was not loaded |
 
 ## After a restart
