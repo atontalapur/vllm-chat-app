@@ -81,6 +81,25 @@ One row per completed request, in `traces`
 | Client disconnected mid-stream | A partial answer the user never saw, with no `finish_reason`, is not a training example |
 | The prompt's own logprobs | `prompt_logprobs` is rejected by vLLM when streaming, and is not wanted |
 
+### Failure signals
+
+A second table, `failure_signals` (`pipeline/db/migrations/0003_failure_signals.sql`),
+holds the reasons to doubt a request that the api can see for itself. One row per request
+and kind:
+
+| Kind | Meaning | Written by |
+|---|---|---|
+| `thumbs_down` | The user rated the answer down | S1-7 |
+| `upstream_error` | The model server refused or could not be reached. The user got a 502 | S1-6 |
+| `stream_interrupted` | The connection dropped after tokens were sent | S1-6 |
+| `truncated` | Generation ended on `finish_reason: length` | S1-6 |
+
+The table exists as of migration `0003`. Nothing writes to it until S1-6 and S1-7 land.
+
+`request_id` is not a foreign key. A 502 leaves a signal and no trace, and a rating can
+arrive for a trace that was dropped. Curation joins the two tables and discards orphans.
+`api_writer` holds INSERT on it and nothing else, the same as `traces`.
+
 ---
 
 ## Reading the confidence proxy
