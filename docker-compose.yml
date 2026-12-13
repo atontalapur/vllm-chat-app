@@ -221,6 +221,15 @@ services:
       JUDGE_MODEL: ${MODEL_ID:-Qwen/Qwen2.5-7B-Instruct}
       CORRECT_VERIFY: ${CORRECT_VERIFY:-on}
       BANK: ${BANK:-pipeline/bank/worldcup-bank-v1.jsonl}
+      # Stage 4, the gate. See pipeline/gate/decide.py for the rule and for
+      # why the tolerance is what it is. An empty GATE_TARGET_SET skips it.
+      GATE_REGRESSION_TOLERANCE: "${GATE_REGRESSION_TOLERANCE-0.05}"
+      GATE_CONFIDENCE: "${GATE_CONFIDENCE-0.95}"
+      GATE_MIN_HELDOUT_ITEMS: "${GATE_MIN_HELDOUT_ITEMS-5}"
+      GATE_REGRESSION_SET: "${GATE_REGRESSION_SET-pipeline/eval/general-v1.jsonl}"
+      GATE_TARGET_SET: "${GATE_TARGET_SET-pipeline/eval/worldcup-v1.jsonl}"
+      GATE_ADAPTER: ${GATE_ADAPTER:-}
+      GATE_CANDIDATE_MODEL: ${GATE_CANDIDATE_MODEL:-}
       DATA_DIR: /data
     volumes:
       # Datasets, the held-out set and, later, adapters. On the host so they
