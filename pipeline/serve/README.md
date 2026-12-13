@@ -35,6 +35,26 @@ so a second rollback returns to it.
 Two adapters stay loaded: the served one and the rollback target (`--max-loras=2`). Older
 ones are unloaded from the server. Their files and registry rows are never deleted.
 
+## How the api follows
+
+The api reads the newest `promotions` row in the background every
+`ACTIVE_ADAPTER_REFRESH_S` seconds (5 in compose) and puts that name in the `model` field of
+each upstream request. No request waits on the database. If the lookup fails the last
+answer is kept. The api's role can read the registry tables (migration 0008) and still
+cannot read `traces`.
+
+If the registry names an adapter that vLLM does not have, the request is answered by the
+base model and `active_model_fallbacks_total` goes up. That is the state after a vLLM
+restart, until the adapter is loaded again.
+
+Each trace records the model name that answered it.
+
+| Metric | Means |
+|---|---|
+| `active_model_info{model}` | What the api is sending upstream. One series at 1 |
+| `active_model_refresh_failures_total` | Registry lookups that failed |
+| `active_model_fallbacks_total` | Requests the base model answered because the adapter was not loaded |
+
 ## After a restart
 
 Adapters loaded at runtime are gone when vLLM restarts. `make serving` loads the served one
@@ -65,6 +85,26 @@ $ LOCAL=1 make rollback
   1 | promote  | ad-20261210T213016Z-41eb1f2f | base model                   |             2
   2 | rollback | base model                   | ad-20261210T213016Z-41eb1f2f |
 ```
+
+### The api following along
+
+Same stack, api running with a 2 second refresh. The local upstream cannot serve an adapter
+name, which makes it a fair test of the fallback:
+
+```
+1. serving the base model
+    active_model_info{model="llama3.1:latest"} 1.0
+    chat status 200
+2. make rollback            (back to the adapter)
+    active_model_info{model="ad-20261210T213016Z-41eb1f2f"} 1.0
+3. a chat while the upstream does not have that adapter
+    chat status 200
+    active_model_fallbacks_total 1.0
+4. make rollback            (base model again)
+    active_model_info{model="llama3.1:latest"} 1.0
+```
+
+The api container was not restarted between any of these.
 
 ## Not yet measured
 

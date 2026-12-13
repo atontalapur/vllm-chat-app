@@ -23,15 +23,16 @@ from fastapi import FastAPI, Header, Request, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 
+from app.active_model import ActiveModel
 from app.auth import RequireApiKey
 from app.config import settings
 from app.logging import logger
-from app.metrics import FEEDBACK, FEEDBACK_RATE_LIMITED
+from app.metrics import ACTIVE_MODEL_FALLBACKS, FEEDBACK, FEEDBACK_RATE_LIMITED
 from app.ratelimit import RateLimiter
 from app.schemas import ChatRequest, ErrorBody, FeedbackAccepted, FeedbackRequest
 from app.trace_store import TraceStore
 from app.tracing import FailureSignal, StreamAccumulator
-from app.vllm_client import UpstreamError, stream_chat
+from app.vllm_client import ModelNotServed, UpstreamError, stream_chat
 
 # Module-level so tests can substitute it. start() decides whether it does
 # anything; with no DSN configured it stays disabled and submit() is a no-op.
@@ -39,6 +40,16 @@ trace_store = TraceStore(
     dsn=settings.trace_db_url,
     queue_size=settings.trace_queue_size,
     write_timeout_s=settings.trace_write_timeout_s,
+)
+
+# Which model name goes upstream: the base model or a promoted adapter. Reads
+# the registry in the background with the same role and DSN as the trace
+# store, and never on the request path.
+active_model = ActiveModel(
+    dsn=settings.trace_db_url,
+    base_model=settings.model_id,
+    refresh_s=settings.active_adapter_refresh_s,
+    timeout_s=settings.trace_write_timeout_s,
 )
 
 # Module-level for the same reason as the store: tests swap it for one with a
@@ -56,9 +67,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     api from serving chat.
     """
     await trace_store.start()
+    await active_model.start()
     try:
         yield
     finally:
+        await active_model.aclose()
         await trace_store.aclose()
 
 
@@ -165,14 +178,33 @@ async def chat_stream(req: ChatRequest, request: Request) -> Response:
             ).model_dump(),
         )
 
+    # Read once, so the trace records the model that actually answered even
+    # if a promotion lands while this response is streaming.
+    model = active_model.current()
     accumulator = StreamAccumulator()
-    stream = stream_chat(req, request_id, accumulator=accumulator)
+    stream = stream_chat(req, request_id, accumulator=accumulator, model=model)
 
     # Pull the first chunk before returning, so a connection failure becomes a
     # real 502 instead of a 200 whose body immediately errors. Once the
     # response starts, the status code can no longer be changed.
     try:
-        first = await anext(stream)
+        try:
+            first = await anext(stream)
+        except ModelNotServed:
+            if model == settings.model_id:
+                raise
+            # The registry names an adapter vLLM does not have, which is the
+            # state after a vLLM restart until `make serving` reloads it. The
+            # base model answers instead: a worse answer beats an error.
+            logger.error(
+                "promoted adapter is not loaded upstream, answering with the base model",
+                extra={"context": {"request_id": request_id, "adapter": model}},
+            )
+            ACTIVE_MODEL_FALLBACKS.inc()
+            model = settings.model_id
+            accumulator = StreamAccumulator()
+            stream = stream_chat(req, request_id, accumulator=accumulator, model=model)
+            first = await anext(stream)
     except UpstreamError as exc:
         logger.error(
             "upstream unavailable",
@@ -218,7 +250,7 @@ async def chat_stream(req: ChatRequest, request: Request) -> Response:
             trace_store.submit(
                 accumulator.build(
                     request_id=request_id,
-                    model=settings.model_id,
+                    model=model,
                     messages=[m.model_dump() for m in req.messages],
                 )
             )
