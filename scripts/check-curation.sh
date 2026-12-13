@@ -20,7 +20,10 @@ as_curator() {
 run_job() {
   module="$1"
   shift
-  $COMPOSE --profile pipeline run --rm -T "$@" pipeline python -m "pipeline.curate.$module"
+  # As the calling user, like `make curate`, so files a job writes to a
+  # mounted directory can be read and removed by this script.
+  $COMPOSE --profile pipeline run --rm -T --user "$(id -u):$(id -g)" "$@" pipeline \
+    python -m "pipeline.curate.$module"
 }
 job() { run_job select "$@"; }
 field() { python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps(d$1, sort_keys=True))"; }
@@ -161,6 +164,53 @@ for forbidden in \
 done
 as_curator "UPDATE corrections SET verified = true WHERE request_id = 'banked'"
 echo "ok   curator can verify a correction but not rewrite or delete one"
+
+# Export (S3-5). Verified corrections are planted directly: there is no judge
+# here to verify them. Files go to a throwaway directory, never ./data.
+out_dir=$(mktemp -d)
+chmod 777 "$out_dir"
+trap 'rm -rf "$out_dir"' EXIT
+admin <<'SQL'
+TRUNCATE corrections, failure_signals, traces;
+INSERT INTO traces (request_id, model, messages, response, finish_reason, curation_status, created_at) VALUES
+  ('e1', 'm', '[{"role":"user","content":"Who was player of the match in the 1983 World Cup final?"}]', 'x', 'stop', 'selected', now() - interval '5 minutes'),
+  ('e2', 'm', '[{"role":"user","content":"Who captained Pakistan to the 1992 World Cup title?"}]', 'x', 'stop', 'selected', now() - interval '4 minutes'),
+  ('e3', 'm', '[{"role":"user","content":"who captained pakistan to the 1992 world cup title?"}]', 'x', 'stop', 'selected', now() - interval '3 minutes'),
+  ('e4', 'm', '[{"role":"user","content":"Where was the 2023 Cricket World Cup final played?"}]', 'x', 'stop', 'selected', now() - interval '2 minutes'),
+  ('e5', 'm', '[{"role":"user","content":"Which captain lifted the 1992 Cricket World Cup?"}]', 'x', 'stop', 'rejected_quality', now());
+INSERT INTO corrections (request_id, target, source, item_id, verified) VALUES
+  ('e1', 'Mohinder Amarnath. Write to fan@example.com.', 'bank', 'wb-004-a', true),
+  ('e2', 'Imran Khan captained Pakistan.', 'bank', 'wb-009-a', true),
+  ('e3', 'Imran Khan captained Pakistan.', 'bank', 'wb-009-a', true),
+  ('e4', 'Unverified target.', 'bank', 'wb-034-a', false),
+  ('e5', 'Imran Khan.', 'bank', 'wb-009-b', true);
+SQL
+out=$(run_job export -e HOLDOUT_FRACTION=0 -v "$out_dir:/data")
+expect "export takes verified corrections of selected traces only" \
+  "$(echo "$out" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['exportable'], d['new_train_examples'], d['skipped'], d['pii_scrubbed'])")" \
+  "3 2 {'prompt_already_exported': 1} {'email': 1}"
+dataset=$(echo "$out" | python3 -c "import json,sys; print(json.load(sys.stdin)['dataset'])")
+expect "the dataset's recorded hash is the file's hash" \
+  "$(python3 -c "import hashlib,json,sys; d='$out_dir/datasets/$dataset'; print(hashlib.sha256(open(d+'/train.jsonl','rb').read()).hexdigest() == json.load(open(d+'/manifest.json'))['train_sha256'])")" "True"
+expect "the email is gone from the dataset" "$(grep -c 'fan@example.com' "$out_dir/datasets/$dataset/train.jsonl" || true)" "0"
+expect "exported traces are marked, the others are not" \
+  "$(admin -c "SELECT string_agg(request_id || '=' || curation_status, ' ' ORDER BY request_id) FROM traces")" \
+  "e1=exported e2=exported e3=exported e4=selected e5=rejected_quality"
+expect "a second export has nothing to do" \
+  "$(run_job export -e HOLDOUT_FRACTION=0 -v "$out_dir:/data" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['exportable'], d['dataset'])")" "0 None"
+
+# The planted overlap: a held-out file naming a prompt that is about to be
+# exported for training. The job must exit non-zero and change nothing.
+admin -c "UPDATE corrections SET verified = true WHERE request_id = 'e4'"
+mkdir -p "$out_dir/holdout"
+first_prompt=$(python3 -c "import json; print(json.loads(open('$out_dir/datasets/$dataset/train.jsonl').readline())['messages'][0]['content'])")
+python3 -c "import json,sys; print(json.dumps({'id': 'planted', 'prompt': sys.argv[1], 'gold': 'g'}))" "$first_prompt" > "$out_dir/holdout/failures-v1.jsonl"
+if run_job export -e HOLDOUT_FRACTION=0 -v "$out_dir:/data" >/dev/null 2>&1; then
+  echo "FAIL export accepted a training set that overlaps the held-out set" >&2
+  exit 1
+fi
+expect "a refused export writes no dataset and marks no trace" \
+  "$(ls "$out_dir/datasets" | wc -l | tr -d ' ') $(admin -c "SELECT curation_status FROM traces WHERE request_id = 'e4'")" "1 selected"
 
 admin -c "TRUNCATE corrections, failure_signals, traces"
 echo "curation checks passed"

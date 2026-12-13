@@ -15,9 +15,9 @@ make curate
 | Corrected targets from a teacher model | | S3-9 |
 | Near-duplicate removal | | S3-2 |
 | Contamination check against the eval set | | S3-3 |
-| PII scrub | `pii.py` | module done (S3-7), called by export (S3-5) |
-| Held-out split | `split.py` | module done (S3-8), called by export (S3-5) |
-| Export with a content hash | | S3-5 |
+| PII scrub | `pii.py` | done (S3-7) |
+| Held-out split | `split.py` | done (S3-8) |
+| Export with a content hash | `export.py` | done (S3-5) |
 
 ## Selection
 
@@ -157,6 +157,45 @@ At the default fraction the current bank splits 37 held out to 125 trainable, an
 held-out prompt has another phrasing of its fact on the training side. That is the design:
 the held-out score measures whether a correction carries over to new wording, not whether
 the model learned facts it was never shown (`pipeline/bank/README.md`).
+
+## Export
+
+`export.py` takes every selected trace with a verified correction and writes two things
+under `data/`:
+
+```
+data/
+  holdout/failures-v1.jsonl            the frozen held-out set, append-only
+  datasets/ds-20261209T120000Z-3fa9c1d2/
+    train.jsonl                        one chat pair per line
+    manifest.json                      hash, parent, counts, PII found
+```
+
+A training example is the scrubbed prompt and the corrected target:
+
+```json
+{"messages": [{"role": "user", "content": "Who was player of the match in the 1983 World Cup final?"},
+              {"role": "assistant", "content": "Mohinder Amarnath was player of the match ..."}],
+ "meta": {"prompt_hash": "...", "request_id": "...", "item_id": "wb-004-a", "source": "bank"}}
+```
+
+**Cumulative.** Each dataset holds every training example so far: its parent's examples plus
+the new ones. Adapters are trained from the base model each time, so the trainer wants the
+whole set. `new_examples` in the manifest is what the training trigger reads (S4-5). A run
+with nothing new for training writes no dataset.
+
+**Never changed.** The directory name ends in the first 8 characters of
+`sha256(train.jsonl)`, and the manifest holds the full hash. Export refuses to build on a
+parent whose file no longer matches its recorded hash. Nothing deletes or overwrites a
+dataset.
+
+**Refuses an overlap.** The check runs before anything is written. If a training prompt is
+in the held-out set the job exits 1, with no file written and no trace marked.
+
+Exported traces get `curation_status = 'exported'`. A second trace of a prompt that is
+already on disk is marked too and counted under `skipped.prompt_already_exported`.
+
+`data/` is gitignored. A dataset is identified by its name and hash, not by a commit.
 
 ## Where it runs
 

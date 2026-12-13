@@ -201,6 +201,13 @@ services:
       JUDGE_MODEL: ${MODEL_ID:-Qwen/Qwen2.5-7B-Instruct}
       CORRECT_VERIFY: ${CORRECT_VERIFY:-on}
       BANK: ${BANK:-pipeline/bank/worldcup-bank-v1.jsonl}
+      DATA_DIR: /data
+    volumes:
+      # Datasets, the held-out set and, later, adapters. On the host so they
+      # outlive the container and can be read without one.
+      # DATA_PATH points it elsewhere, for a trial run that should not touch
+      # the real datasets.
+      - ${DATA_PATH:-./data}:/data
     depends_on:
       db-migrate:
         condition: service_completed_successfully
