@@ -59,3 +59,60 @@ def register_datasets(conn: Any, datasets_dir: Path) -> int:
     for manifest in manifests_on_disk(datasets_dir):
         added += conn.execute(REGISTER_DATASET, dataset_row(manifest)).rowcount
     return added
+
+
+START_RUN = """
+INSERT INTO training_runs (dataset, base_model, hyperparameters)
+VALUES (%s, %s, %s::jsonb)
+RETURNING id
+"""
+
+# `status = 'running'` in the WHERE: a run is closed once.
+FINISH_RUN = """
+UPDATE training_runs
+SET status = 'succeeded', finished_at = now(), wall_clock_s = %s, gpu_cost_usd = %s
+WHERE id = %s AND status = 'running'
+"""
+
+FAIL_RUN = """
+UPDATE training_runs
+SET status = 'failed', finished_at = now(), error = %s
+WHERE id = %s AND status = 'running'
+"""
+
+REGISTER_ADAPTER = """
+INSERT INTO adapters (name, run_id, path, sha256, created_at)
+VALUES (%s, %s, %s, %s, %s)
+"""
+
+# Long enough for the last line of a traceback, short enough to read in psql.
+ERROR_CHARS = 500
+
+
+def gpu_cost(wall_clock_s: float, usd_per_hour: float | None) -> float | None:
+    """What the run cost at the box's hourly price, or None when no price is
+    configured. A guess is worse than a blank."""
+    if usd_per_hour is None:
+        return None
+    return round(wall_clock_s / 3600 * usd_per_hour, 4)
+
+
+def start_run(conn: Any, dataset: str, base_model: str, hyperparameters: dict[str, Any]) -> int:
+    """Open a training run. Fails if the dataset is not registered."""
+    row = conn.execute(START_RUN, (dataset, base_model, json.dumps(hyperparameters))).fetchone()
+    return int(row[0])
+
+
+def fail_run(conn: Any, run_id: int, error: str) -> None:
+    conn.execute(FAIL_RUN, (error[-ERROR_CHARS:], run_id))
+
+
+def finish_run(conn: Any, run_id: int, manifest: dict[str, Any], adapter_path: str) -> None:
+    """Close a run and record its adapter, together or not at all."""
+    metrics = manifest["metrics"]
+    with conn.transaction():
+        conn.execute(FINISH_RUN, (metrics["wall_clock_s"], metrics.get("gpu_cost_usd"), run_id))
+        conn.execute(
+            REGISTER_ADAPTER,
+            (manifest["name"], run_id, adapter_path, manifest["sha256"], manifest["created_at"]),
+        )

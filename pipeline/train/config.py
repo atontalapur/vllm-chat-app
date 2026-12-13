@@ -136,6 +136,7 @@ def publish(
     config: TrainConfig,
     metrics: dict[str, Any],
     now: datetime,
+    run_id: int | None = None,
 ) -> dict[str, Any]:
     """Name a finished adapter after its weights, write its manifest and move
     it into place. `staging` must be inside `adapters_dir`, so the move is a
@@ -152,6 +153,8 @@ def publish(
         "name": name,
         "created_at": now.isoformat(timespec="seconds"),
         "sha256": digest,
+        # The training_runs row in the registry.
+        "run_id": run_id,
         "base_model": config.base_model,
         "dataset": {
             "name": dataset_manifest["name"],

@@ -241,6 +241,11 @@ services:
       # newest adapter. FORCE=1 make train skips the check.
       TRAIN_MIN_EXAMPLES: ${TRAIN_MIN_EXAMPLES:-20}
       TRAIN_FORCE: ${FORCE:-}
+      # The run registry, as the batch role (migration 0007).
+      TRAIN_DB_URL: "postgresql://curator:${CURATOR_DB_PASSWORD:?set CURATOR_DB_PASSWORD in .env}@postgres:5432/traces"
+      # What the box costs. Recorded per run as wall clock times this. Empty
+      # leaves the cost empty.
+      GPU_USD_PER_HOUR: ${GPU_USD_PER_HOUR:-}
       DATA_DIR: /data
       # The base weights vLLM already downloaded. Read-only and offline: the
       # trainer trains on exactly what is served, and cannot fetch another.
@@ -251,6 +256,9 @@ services:
       - hf-cache:/hf-cache:ro
       - ${DATA_PATH:-./data}:/data
     ipc: host
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
     deploy:
       resources:
         reservations:

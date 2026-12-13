@@ -57,6 +57,32 @@ and library versions. It is written into a scratch directory that is renamed int
 the end, so a half-trained adapter never appears under an adapter name. A failed run removes
 its own scratch directory. Nothing deletes or overwrites a published adapter.
 
+## In the registry
+
+Every run is a `training_runs` row ([run registry](../../docs/run-registry.md)), opened
+before the model loads so a run that is killed still shows as started. It closes as
+`succeeded` together with its `adapters` row, or as `failed` with the error. The run's id is
+in the adapter's manifest as `run_id`. From the local runs on 2026-12-10, one forced run and
+one pointed at a model that does not exist:
+
+```
+ id |           dataset            |  status   | wall_clock_s | gpu_cost_usd | error
+----+------------------------------+-----------+--------------+--------------+----------------------------------
+  1 | ds-20261209T180800Z-2f2eec28 | succeeded |         87.5 |       0.0073 |
+  2 | ds-20261209T180800Z-2f2eec28 | failed    |              |              | OSError: no-such-org/no-such-mod…
+
+             name             | run_id |                 path
+------------------------------+--------+---------------------------------------
+ ad-20261210T210222Z-41eb1f2f |      1 | adapters/ad-20261210T210222Z-41eb1f2f
+```
+
+`GPU_USD_PER_HOUR` is the box's hourly price. With it set, each run records wall clock
+times that price (the 0.0073 above is 87.5 s at a made-up 0.30, to exercise the column).
+Unset, the cost stays empty.
+
+One gap: if the database write fails after the adapter is on disk, the adapter has no row
+and the run stays `running`. The job exits non-zero and says so. Nothing repairs it yet.
+
 ## Settings
 
 All optional. Defaults are in `config.py` and listed in `.env.example`.
@@ -71,6 +97,7 @@ All optional. Defaults are in `config.py` and listed in `.env.example`.
 | `TRAIN_BATCH_SIZE` / `TRAIN_GRAD_ACCUM` | 4 / 1 | |
 | `TRAIN_MAX_LENGTH` | 1024 | Tokens. Longer examples are truncated |
 | `TRAIN_SEED` | 42 | |
+| `GPU_USD_PER_HOUR` | unset | Price used for a run's recorded cost |
 | `TRAIN_QUANTIZE` | 1 | 0 only for the CPU smoke run |
 
 ## Choices

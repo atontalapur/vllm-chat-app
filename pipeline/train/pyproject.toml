@@ -7,6 +7,8 @@ version = "0.1.0"
 description = "QLoRA training job of the fine-tuning loop"
 requires-python = ">=3.12"
 dependencies = [
+    # The run registry.
+    "psycopg[binary]>=3.2",
     "torch>=2.6",
     "transformers>=4.56",
     "peft>=0.17",
