@@ -36,10 +36,27 @@ services:
       - --gpu-memory-utilization=${VLLM_GPU_MEMORY_UTILIZATION:-0.90}
       # Prometheus scrapes every 15s; without this the access log is all noise.
       - --disable-access-log-for-endpoints=/health,/metrics
+      # LoRA adapters, served under their own names next to the base model.
+      # Slots are reserved at boot and cost about 900 MiB of KV cache
+      # (docs/spikes/s0-1-runtime-lora.md). Rank 32 leaves headroom over the
+      # rank 16 the trainer uses. Two slots: the active adapter and either
+      # a candidate under evaluation or the one a rollback returns to.
+      - --enable-lora
+      - --max-lora-rank=${VLLM_MAX_LORA_RANK:-32}
+      - --max-loras=${VLLM_MAX_LORAS:-2}
     environment:
       # Empty unless the configured model is gated.
       HF_TOKEN: ${HF_TOKEN:-}
+      # Turns on /v1/load_lora_adapter and /v1/unload_lora_adapter, so a
+      # promotion needs no restart. They read files off this container's
+      # disk, which is why vllm has no published port and the api never
+      # proxies them.
+      VLLM_ALLOW_RUNTIME_LORA_UPDATING: "True"
     volumes:
+      # Trained adapters, read-only. `make up` creates the directory first:
+      # left to Docker it would be created owned by root, and the trainer,
+      # which runs as the calling user, could not write to it.
+      - ${DATA_PATH:-./data}/adapters:/adapters:ro
       # Weights (~15GB) are cached here, not baked into the image, so a restart
       # doesn't re-download them. This is the image's default HF cache path.
       - hf-cache:/root/.cache/huggingface
