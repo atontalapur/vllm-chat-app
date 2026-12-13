@@ -397,7 +397,7 @@ them with `LOCAL=1` to run against the no-GPU overlay, where Ollama stands in fo
 make up                      # start the stack and wait for the api to be healthy
 make capture                 # stage 1: replay the prompt bank, rate wrong answers down
 CAPTURE_LIMIT=12 make capture   # only the first 12 prompts
-make curate                  # stage 2: select failed traces, print the funnel
+make curate                  # stage 2: select failed traces, attach corrected targets
 ```
 
 `make capture` is the synthetic user. It sends each prompt in

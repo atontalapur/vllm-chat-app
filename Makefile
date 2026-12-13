@@ -44,8 +44,12 @@ capture: bank-check ## Stage 1: replay the bank through the api and rate wrong a
 	$(JOB) pipeline/capture/inject.py --bank $(BANK) --eval-set $(EVAL_SET) \
 		$(if $(CAPTURE_LIMIT),--limit $(CAPTURE_LIMIT)) --out data/capture/last-run.json
 
-curate: ## Stage 2: select failed traces for correction
-	$(COMPOSE) --profile pipeline run --rm --build pipeline python -m pipeline.curate.select
+PIPELINE := $(COMPOSE) --profile pipeline run --rm pipeline python -m
+
+curate: ## Stage 2: select failed traces and attach corrected targets
+	$(COMPOSE) --profile pipeline build -q pipeline
+	$(PIPELINE) pipeline.curate.select
+	$(PIPELINE) pipeline.curate.correct
 
 test: ## Run every test suite
 	cd api && uv run pytest -q
