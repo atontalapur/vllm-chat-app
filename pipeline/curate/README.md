@@ -276,6 +276,11 @@ already on disk is marked too and counted under `skipped.prompt_already_exported
 
 `data/` is gitignored. A dataset is identified by its name and hash, not by a commit.
 
+**Registered.** Each dataset also gets a row in the `datasets` table, written in the same
+transaction that marks the traces. A training run can only name a dataset that has a row.
+The files stay the source of truth: a dataset whose run died before the database step is
+registered by the next export. See [the run registry](../../docs/run-registry.md).
+
 ## Where it runs
 
 In the `pipeline` job image (`pipeline/Dockerfile`), behind the `pipeline` Compose profile,
