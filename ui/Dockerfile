@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY pyproject.toml ./
-RUN pip install --no-cache-dir "streamlit>=1.40" "requests>=2.32"
+RUN pip install --no-cache-dir "streamlit>=1.42" "requests>=2.32"
 
 COPY app.py ./
 

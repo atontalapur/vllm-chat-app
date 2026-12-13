@@ -53,6 +53,12 @@ class Settings(BaseSettings):
     # and the queue is a better place to notice that than a stuck connection.
     trace_write_timeout_s: float = 5.0
 
+    # Per-key limit on POST /feedback. A person rates an answer once; the
+    # numbers only have to sit far above that and far below what would fill
+    # failure_signals from a client stuck in a loop.
+    feedback_rate_per_s: float = Field(default=10.0, gt=0)
+    feedback_burst: int = Field(default=20, gt=0)
+
     # Guards against a client sending an unbounded conversation history that
     # would overrun the model's context window. Characters, not tokens: exact
     # token counting would need the model's tokenizer, and this only has to be

@@ -5,6 +5,7 @@ spec from them, so the documentation cannot drift from what is enforced.
 """
 
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -26,6 +27,24 @@ class ChatRequest(BaseModel):
         if all(m.role == "assistant" for m in v):
             raise ValueError("conversation must contain at least one user or system message")
         return v
+
+
+class FeedbackRequest(BaseModel):
+    """A user's rating of one answer.
+
+    `request_id` is the `X-Request-ID` the answer was served with. A UUID
+    rather than a free string because that is what the api issues, and
+    anything else cannot match a trace.
+    """
+
+    request_id: UUID
+    rating: Literal["up", "down"]
+
+
+class FeedbackAccepted(BaseModel):
+    """Accepted, not stored: the write happens off the request path."""
+
+    status: Literal["accepted"] = "accepted"
 
 
 class ErrorBody(BaseModel):

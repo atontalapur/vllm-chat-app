@@ -58,6 +58,20 @@ FAILURE_SIGNALS = Counter(
     ["kind"],
 )
 
+# Both directions, so the dashboard can show a rate of thumbs-down rather
+# than a bare count. Only "down" is stored; an "up" exists here and nowhere
+# else.
+FEEDBACK = Counter(
+    "feedback_total",
+    "Answer ratings received, by rating.",
+    ["rating"],
+)
+
+FEEDBACK_RATE_LIMITED = Counter(
+    "feedback_rate_limited_total",
+    "Ratings refused with 429 by the per-key limit.",
+)
+
 # Every reason a labelled counter can carry, declared up front.
 #
 # A labelled metric has no series until some label combination is used, so a
@@ -72,6 +86,8 @@ FAILURE_SIGNALS = Counter(
 _FAILURE_REASONS = ("timeout", "database", "unexpected")
 _DROP_REASONS = ("disabled", "queue_full")
 
+for _rating in ("up", "down"):
+    FEEDBACK.labels(rating=_rating)
 for _kind in SIGNAL_KINDS:
     FAILURE_SIGNALS.labels(kind=_kind)
 for _reason in _FAILURE_REASONS:
