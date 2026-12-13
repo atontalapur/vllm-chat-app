@@ -79,7 +79,7 @@ MARK_CONTAMINATED = (
     "WHERE request_id = %s AND curation_status = 'selected'"
 )
 
-DEFAULT_EVAL_SETS = "pipeline/eval/worldcup-v1.jsonl"
+DEFAULT_EVAL_SETS = "pipeline/eval/worldcup-v1.jsonl,pipeline/eval/general-v1.jsonl"
 
 
 class ConfigError(Exception):

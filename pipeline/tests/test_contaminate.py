@@ -74,7 +74,10 @@ def test_defaults() -> None:
     config = ContaminationConfig.from_env({})
 
     assert config.threshold == 0.80
-    assert config.eval_sets == (Path("pipeline/eval/worldcup-v1.jsonl"),)
+    assert config.eval_sets == (
+        Path("pipeline/eval/worldcup-v1.jsonl"),
+        Path("pipeline/eval/general-v1.jsonl"),
+    )
 
 
 def test_several_eval_sets() -> None:
