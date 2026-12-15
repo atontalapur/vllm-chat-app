@@ -61,18 +61,19 @@ better. See [The fine-tuning loop](#the-fine-tuning-loop) below.
 | Stage | State |
 |---|---|
 | Spikes: runtime LoRA, GPU co-residency, logprob shape | measured on the 3090 |
-| 1 Capture | built, run on a laptop |
-| 2 Curate | built, run on a laptop |
-| 3 Train | built, run on a laptop with a 135M stand-in model. The 7B QLoRA run needs the box |
-| 4 Gate | built, run on a laptop as a rehearsal. A real comparison needs the box |
-| 5 Serve | built, registry and api proven on a laptop. Loading into vLLM needs the box |
-| 6 Observe | built, dashboard shown below from the laptop run |
+| 1 Capture | run on the 3090: 162 prompts, 144 rated down |
+| 2 Curate | run on the 3090: 106 training examples, 32 held out |
+| 3 Train | run on the 3090: QLoRA on Qwen2.5-7B, 81 steps in 80.4 s |
+| 4 Gate | run on the 3090: rejected the adapter, interval includes zero |
+| 5 Serve | run on the 3090: promote and rollback in 3.8 s each, no restart |
+| 6 Observe | dashboard shown below from the 3090 run |
 
 The spikes changed the plan's shape. A 7B QLoRA train needs 13.2GB and a shrunk vLLM still
 holds 16.7GB, so the two cannot share a 24GB card. The loop stops serving to train and
 starts it again after.
 
-Remaining: one full loop on the GPU box, and the demo recording.
+One full loop has run on the GPU box. See [Results](#results). Remaining: the demo
+recording.
 
 ## The fine-tuning loop
 
@@ -191,20 +192,76 @@ by hand: promote, a refused second promote, rollback to the base model, and the 
 following each change within its 2 second refresh with no restart. Output is in
 [pipeline/serve/README.md](pipeline/serve/README.md).
 
-**GPU box run: not done yet.** These are the numbers this project exists to produce, and
-none of them is known:
+**GPU box run, 2026-12-14.** A rented RTX 3090 (24 GB, driver 580.95.05, Ubuntu 22.04 VM,
+$0.249/hr), vLLM 0.28.0 serving Qwen2.5-7B-Instruct, which is also the judge.
 
-| Measurement | Value |
+```bash
+make loop
+```
+
+The loop stopped three times on problems the laptop rehearsal could not reach, and was
+resumed each time from the stage that failed, with `make curate train gate promote`,
+`make train gate promote` and `make serving gate promote`. Capture ran once. The fixes are
+in the repo:
+
+| Stopped at | Cause | Fix |
+|---|---|---|
+| Curate | The 7B judge scored one bank fact's gold answer 0.50 against its own claims | Gold answer reworded |
+| Train | transformers tried to fetch optional kernels from the Hub; the trainer is offline | `USE_HUB_KERNELS=NO` |
+| Train | trl's loss uses a Triton kernel, which needs a C compiler at first use | gcc in the trainer image |
+| Gate | The judge emitted newlines until `max_tokens` on one item and returned no verdict | vLLM compiles JSON schemas without free whitespace |
+
+| Stage | Result |
 |---|---|
-| Base model score on held-out failures, regression and target sets | not measured |
-| QLoRA training time and peak VRAM for Qwen2.5-7B on the 3090 | not measured |
-| Serving downtime per training run | not measured |
-| Adapter score on the same three sets, and the gate's decision | not measured |
-| Change in thumbs-down rate after a promotion | not measured |
-| Rollback against the real server | not measured |
+| Capture | 162 prompts sent, 144 answers judged wrong and rated down, 17 rated up, 1 error |
+| Curate | 144 selected. 1 rejected as truncated, 0 duplicates, 5 too close to the eval sets. 138 corrections verified |
+| Export | 106 training examples in `ds-20261214T233044Z-5a7a62ed`, 32 held out |
+| Train | trigger: "106 new examples, threshold 20". Adapter `ad-20261215T021135Z-2967cef2`, 3 epochs, 81 steps, 80.4 s, final loss 0.6223 |
+| Train, memory | 8.70 GB peak in PyTorch's allocator. Serving held 20.1 GB before the handoff and 0 after the stop |
+| Train, downtime | 187 s without serving: stop vLLM, train, start vLLM, wait for healthy |
+| Train, cost | $0.0056 for the 80.4 s of training at $0.249/hr. Worked out by hand: the rate was not set for the run, so the registry holds no cost |
+| Gate | **reject**. 14 min 25 s for six eval runs |
+| Promote | refused: "the gate rejected ad-20261215T021135Z-2967cef2". Still serving the base model |
 
-Already measured on the 3090, in the spikes: runtime adapter loading works on the pinned
-vLLM and costs about 900 MiB of KV cache, and training cannot share the card with serving.
+The gate's numbers, base model against adapter, 10,000 paired bootstrap resamples:
+
+| Set | Items | Base | Adapter | Difference | 95% interval |
+|---|---|---|---|---|---|
+| Held-out failures | 32 | 0.188 | 0.297 | +0.109 | -0.031 to +0.250 |
+| Regression (`general-v1`) | 30 | 1.000 | 1.000 | 0.000 | 0.000 to 0.000 |
+| Target (`worldcup-v1`) | 52 | 0.125 | 0.077 | -0.048 | -0.135 to +0.029 |
+
+The adapter got 7 held-out items better and 4 worse. That is a higher score, and not one the
+gate can tell from noise on 32 items, so it rejected. The target set went the other way and
+stayed inside the 0.05 tolerance. One round of 106 corrections did not teach a 7B model
+these facts well enough to prove it, and the loop said so instead of promoting. Nothing was
+promoted, so there is no change in thumbs-down rate to report.
+
+![The loop dashboard after the GPU run](docs/img/loop-dashboard-gpu-run.png)
+
+The cost panel reads $0 because the run recorded no rate.
+
+**Promote and rollback on the real server.** With nothing promoted, these were exercised
+with a gate decision inserted by hand and labelled as a fixture in its `reason`. The adapter
+is the rejected one, and the box was returned to the base model afterwards.
+
+| Step | Result |
+|---|---|
+| `make promote` | adapter loaded into the running vLLM and served, 3.8 s |
+| `make promote` again | refused: "decision 2 was already acted on" |
+| `make rollback` | base model served again, 3.8 s |
+| `make rollback` | back to the adapter, 3.7 s |
+| chat through the api | 200, `active_model_info{model="ad-20261215T021135Z-2967cef2"}`, trace recorded under the adapter's name |
+| `make rollback` | base model, 3.8 s. Chat 200, trace recorded as `Qwen/Qwen2.5-7B-Instruct` |
+
+vLLM and the api were not restarted between any of these, and
+`active_model_fallbacks_total` stayed at 0.
+
+Not measured: a promoted adapter's effect on the thumbs-down rate, because this run's
+adapter did not pass the gate.
+
+The spikes measured that training cannot share the card with serving. This run agrees:
+8.70 GB of training next to 20.1 GB of serving does not fit in 24 GB.
 
 ## Quick start on a GPU box
 

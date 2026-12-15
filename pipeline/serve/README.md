@@ -106,7 +106,35 @@ name, which makes it a fair test of the fallback:
 
 The api container was not restarted between any of these.
 
-## Not yet measured
+## On the real server
 
-Promote and rollback against the real server: that the adapter answers under its name, that
-rollback changes the answers back, and how long each takes.
+Run on the RTX 3090 on 2026-12-14 against vLLM 0.28.0, with a gate decision inserted by
+hand as a fixture, because the gate had rejected the adapter:
+
+```
+$ make promote
+"promoted": true, "serving": "ad-20261215T021135Z-2967cef2", "previous": "base model", "gate_decision": 2
+  took 3.8s
+
+$ make promote
+"promoted": false, "reason": "decision 2 was already acted on"
+
+$ make rollback
+"rolled_back": true, "serving": "base model", "previous": "ad-20261215T021135Z-2967cef2"
+  took 3.8s
+
+$ make rollback
+"rolled_back": true, "serving": "ad-20261215T021135Z-2967cef2", "previous": "base model"
+  chat status 200
+  active_model_info{model="ad-20261215T021135Z-2967cef2"} 1.0
+  active_model_fallbacks_total 0.0
+  newest trace model: ad-20261215T021135Z-2967cef2
+
+$ make rollback
+"rolled_back": true, "serving": "base model", "previous": "ad-20261215T021135Z-2967cef2"
+  chat status 200
+  active_model_info{model="Qwen/Qwen2.5-7B-Instruct"} 1.0
+  newest trace model: Qwen/Qwen2.5-7B-Instruct
+```
+
+Neither vLLM nor the api was restarted.
