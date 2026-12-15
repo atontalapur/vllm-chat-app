@@ -6,7 +6,7 @@ Built on top of the existing four-service stack (`docs/architecture.md`), not be
 ## Ground rules
 
 **Sprint length:** 1 week. **Capacity:** ~10-13 points, Fibonacci scale, where 1 point is
-roughly a focused evening.
+roughly a focused evening. The 2026-12-08 amendment goes over this, see its capacity note.
 
 **Definition of Ready.** A story enters a sprint only when it has acceptance criteria that
 can be checked without judgement calls, and any dependency on a spike is already resolved.
@@ -62,7 +62,7 @@ the actual delta structure.
 
 ---
 
-## Sprint 1: signal capture — **delivered**
+## Sprint 1: signal capture — **1.1 to 1.4 delivered**
 
 **Goal:** every chat request leaves a durable trace that can be joined to the operational
 log, carrying a confidence proxy, without adding latency to the token path.
@@ -73,6 +73,8 @@ log, carrying a confidence proxy, without adding latency to the token path.
 | 1.2 | Capture response text and logprobs in the stream | 5 | done, CFT-12 |
 | 1.3 | Async trace writer | 3 | done, CFT-13 |
 | 1.4 | Trace metrics exported to Prometheus | 2 | done, CFT-14 |
+
+1.5 to 1.8 were added to this sprint by the 2026-12-08 amendment below.
 
 Operator documentation: [docs/trace-store.md](trace-store.md).
 
@@ -169,9 +171,11 @@ trust.
 | 3.4 | Quality filters | 2 |
 | 3.5 | Curated export | 2 |
 
-**3.1** *Acceptance:* traces are selected by judge score below threshold or mean logprob
-below threshold, both configurable. Selection is a query, and the thresholds live in config
-so Sprint 6 can tune them without a code change.
+**3.1** *Acceptance:* a trace is selected when its judge score or its mean logprob is below
+threshold, when it has a `failure_signals` row of a kind in `CURATE_SIGNALS` (thumbs-down,
+upstream error or timeout), or when it was regenerated: the same conversation sent again
+within `CURATE_REGENERATE_WINDOW_S`. Selection is a query, and the thresholds, kinds and
+window live in config so Sprint 6 can tune them without a code change.
 
 **3.2** *Acceptance:* sentence-transformers embeddings, cosine similarity above a threshold
 collapses to one example. Runs on CPU in the worker, never on the GPU.
@@ -204,7 +208,7 @@ training run can name exactly which dataset it consumed.
 
 **4.1** *Acceptance:* migration adds `datasets`, `adapters`, `training_runs`,
 `gate_decisions` and `promotions` tables to the existing Postgres. No new service. Every
-later mention of MLflow in this plan means these tables.
+dataset and adapter also gets a `manifest.json` written beside it, carrying its own hash.
 
 **4.2** *Acceptance:* PEFT/TRL LoRA train against the curated JSONL, producing an adapter in
 a volume shared with the `vllm` service. Behind a Compose profile so a normal
@@ -231,7 +235,7 @@ path, and wall-clock plus GPU cost to the run registry. A run with no dataset ha
 | 5.2 | Bootstrap comparison and promotion bar | 5 |
 | 5.3 | Active adapter as runtime state | 3 |
 | 5.4 | Promote and rollback commands | 3 |
-| 5.5 | Gate panels in Grafana | 2 |
+| 5.5 | Gate panels in Grafana (absorbed by 5.7, see the amendment) | - |
 
 **5.1** *Acceptance:* both models served concurrently under distinct names, scored by the
 same Sprint 2 runner in one pass. No redeploy, no model swap during eval.
@@ -249,7 +253,7 @@ Test covers cache expiry and store-unavailable fallback to the last known good a
 restores the previous adapter. Both are single commands. Rollback is tested by actually
 promoting a known-worse adapter and reverting.
 
-**5.5** *Acceptance:* Grafana panels for eval score over time, promotion and rejection
+**5.5** Absorbed by 5.7. *Was:* Grafana panels for eval score over time, promotion and rejection
 history, and failure-signal rate.
 
 **Sprint demo:** promote a winner, then deliberately promote a loser and watch the gate
@@ -263,15 +267,15 @@ refuse it. That refusal is the demo.
 
 | ID | Story | Pts |
 |---|---|---|
-| 6.1 | Prompt bank for synthetic traffic | 2 |
-| 6.2 | Capability-retention eval set | 5 |
+| 6.1 | Prompt bank for synthetic traffic (absorbed by 1.8, see the amendment) | - |
+| 6.2 | Capability-retention eval set (absorbed by 5.6, see the amendment) | - |
 | 6.3 | Three full loop runs | 3 |
 | 6.4 | Threshold tuning and metrics write-up | 3 |
 
-**6.1** *Acceptance:* `scripts/loadtest.py` samples from a prompt bank instead of its single
+**6.1** Absorbed by 1.8. *Was:* `scripts/loadtest.py` samples from a prompt bank instead of its single
 hardcoded `PROMPT`, covering the target domain with a realistic failure rate.
 
-**6.2** *Acceptance:* a second, broader eval set that the training data does not target, run
+**6.2** Absorbed by 5.6. *Was:* a second, broader eval set that the training data does not target, run
 alongside the main gate. A candidate that wins the target set but regresses here is
 rejected. This is the catastrophic-forgetting guard, and it is the classic way this project
 fails, so it is pointed accordingly.
@@ -295,22 +299,22 @@ what the brief adds, what it changes, and the calls made where it was silent.
 
 | Topic | Decision | Why |
 |---|---|---|
-| Failure signals | Thumbs-down, upstream error or timeout, regenerated prompt, low logprob, low judge score | The first three are new. A request that fails upstream writes no trace today, so the loop cannot see it |
+| Failure signals | Thumbs-down, upstream error or timeout, regenerated prompt, low logprob, low judge score | The first three are new. A request that fails upstream writes no trace today, so the loop cannot see it. A regenerated prompt needs no new capture: curation derives it from two traces of the same conversation inside `CURATE_REGENERATE_WINDOW_S` (3.1) |
 | JSON schema failures | Out | The chat path has no structured output to validate |
 | Where signals live | `failure_signals` table in the existing Postgres, INSERT-only for the api role | Same store, same least-privilege rule as `traces` |
 | Corrected targets | A `corrections` table with a named source per row. `bank`: the hand-checked gold answer of a prompt-bank item. `teacher`: a stronger model through a paid API, off by default | Training on the failed response teaches the failure. `bank` is free and covers the synthetic loop. `teacher` covers real traffic and costs money, so each run needs an explicit yes |
 | Correction quality | A correction trains only if the judge passes it against the item's claims. A teacher answer with no claims to check is stored `unverified` and skipped | A wrong correction is worse than no example |
-| PII | Regex scrub before export: emails, phone numbers, card-like digit runs, IPs, key-shaped tokens. Counts logged per kind | Standard library, no model, runs on the box with no install |
+| PII | Regex scrub before export and before any teacher call: emails, phone numbers, card-like digit runs, IPs, key-shaped tokens. Counts logged per kind | Standard library, no model, runs on the box with no install |
 | Frozen held-out set | Split by a hash of the normalised prompt, so a prompt lands on the same side in every run. The held-out manifest is append-only and export refuses an overlap | "Never enters training" has to be enforced by code, not by care |
 | Near-duplicate removal | sentence-transformers on CPU, inside a `pipeline` job image behind a Compose profile | `pipeline/eval` stays standard library. Curation gets an image because embeddings need one |
 | Run tracking | Tables in Postgres, plus a JSON manifest written next to every dataset and adapter. Replaces MLflow (S4-1) | MLflow is a new service. The registry needs five tables, not a server |
-| Pipeline metrics | The api exports them, reading the registry through a `pipeline_reader` role that has SELECT on the registry tables and none on `traces` | Batch jobs cannot be scraped, and a Pushgateway is a new service. The api still cannot read a conversation back |
+| Pipeline metrics | The api exports them, reading the registry as `api_writer`, which gains SELECT on the five registry tables and none on `traces`, `failure_signals` or `corrections` | Batch jobs cannot be scraped, and a Pushgateway is a new service. The api still cannot read a conversation back. A separate reader role was dropped: it would be a second password and a second connection pool for tables that hold nothing private |
 | Training trigger | `make train` exits 0 with "below threshold" until `TRAIN_MIN_EXAMPLES` new examples are queued. A cron line is documented, no scheduler runs | Configurable threshold without an orchestrator |
 | GPU sharing | Stop serving, train, restart. Unchanged | Measured in S0-2: co-residency runs out of memory with 50 MiB free |
 | Gate | (a) failure-derived held-out set: bootstrap interval on the score difference excludes zero. (b) regression set: drop no larger than `GATE_REGRESSION_TOLERANCE`. `worldcup-v1` is scored and reported as a second target check under the same tolerance | (a) and (b) are the brief's two conditions. S6-2's retention set moves into Sprint 5 because the gate is not complete without it |
 | Rollback | `make rollback` flips the active adapter to the previous promotion. Both stay loaded (`--max-loras=2`) | One command, no restart |
 | Deleting data | Nothing in the pipeline deletes a dataset or an adapter | Versions are cheap. A deleted dataset makes a past number unreproducible |
-| Rate limiting | `POST /feedback` gets a per-key limit (10 per second, burst 20, in process). `/chat/stream` has none today and is flagged, not changed | New endpoints ship limited. The existing one is a separate decision |
+| Rate limiting | `POST /feedback` gets a per-key limit (10 per second, burst 20, in process). `/chat/stream` has none today and is flagged, not changed. Outbound, the teacher client is paced at `TEACHER_MAX_RPS`, default 1 per second | New endpoints ship limited. The existing one is a separate decision. A paid API is paced so a large batch cannot trip its limits or run up the bill faster than it can be stopped |
 
 ### New and changed stories
 
@@ -331,7 +335,14 @@ what the brief adds, what it changes, and the calls made where it was silent.
 | 6.5 | `make loop`, README architecture diagram, results from the recorded run | 3 | All |
 
 Unchanged stories keep their numbers and acceptance criteria. 3.1 gains the three new
-signals as selection inputs. 5.5's panels move into 5.7.
+signals as selection inputs, and its acceptance above is updated. 5.5's panels move into
+5.7. 5.5, 6.1 and 6.2 are retired and removed from `docs/jira/backlog.json`.
+
+**Capacity.** The amendment adds 39 points and retires 9, which takes Sprint 1 to 24
+points, Sprint 3 to 27, Sprint 4 to 14 and Sprint 5 to 22, against the 10 to 13 in the
+ground rules. Sprint 6 drops to 9. The sprints are not re-cut. From here a sprint number
+names a stage of the loop, and stories are worked in dependency order however long that
+takes.
 
 **1.5** *Acceptance:* migration `0003` creates `failure_signals (id, request_id, kind,
 detail, created_at)` with `kind` checked against a fixed list. `api_writer` holds INSERT on
@@ -342,9 +353,10 @@ it and nothing else. CI asserts the grant the same way it does for `traces`.
 with every kind pre-declared at zero. The write is off the request path, same as traces.
 
 **1.7** *Acceptance:* `POST /feedback {request_id, rating}` behind the API key writes a
-`thumbs_down` signal. Requests over the limit get 429. The UI shows up and down buttons under
-each answer. A rating for an unknown `request_id` is stored anyway: the api cannot read
-`traces` to check, and curation drops orphans.
+`thumbs_down` signal for a down rating. An up rating is counted in a metric and not stored.
+Requests over the limit get 429. The UI shows up and down buttons under each answer. A down
+rating for an unknown `request_id` is stored anyway: the api cannot read `traces` to check,
+and curation drops orphans.
 
 **1.8** *Acceptance:* `pipeline/bank/worldcup-bank-v1.jsonl` holds prompts with gold answers
 and claims in the eval item schema, none within the contamination threshold of
@@ -365,19 +377,24 @@ test plants one.
 
 **3.9** *Acceptance:* `CORRECTION_SOURCE=teacher` calls the configured API for selected
 traces with no bank match. The command prints the request count and an upper bound on tokens
-and stops for confirmation unless `--yes` is passed. Off by default.
+and stops for confirmation unless `--yes` is passed. Off by default. Every prompt passes the
+3.7 scrub before it leaves the box, and a test plants one of each kind and asserts none is in
+the outbound body. Calls are paced at `TEACHER_MAX_RPS` (default 1 per second), and a 429 is
+waited out by its `Retry-After`.
 
 **4.5** *Acceptance:* `TRAIN_MIN_EXAMPLES` in `.env`. Below it, `make train` prints the
 queued count and exits 0 without touching the GPU. `--force` overrides.
 
 **5.6** *Acceptance:* a hand-checked general set under `pipeline/eval/` that the bank does
 not target. The gate scores candidate and current adapter on both sets with the Sprint 2
-runner and writes one `gate_decisions` row with both intervals and the reason. A candidate
-that wins (a) and loses (b) is rejected, and a test covers it.
+runner, and on `worldcup-v1` as a second target check under the same tolerance. It writes
+one `gate_decisions` row with the intervals and the reason. A candidate that wins (a) and
+loses (b) is rejected, and a test covers it.
 
 **5.7** *Acceptance:* gauges and counters for failure rate by kind, queued examples, training
-runs by outcome, eval score per adapter, promotions and rollbacks. A second provisioned
-dashboard, `loop.json`, validated in CI like `vllm.json`.
+runs by outcome, eval score per adapter, promotions and rollbacks. The api reads them as
+`api_writer`, granted SELECT on the five registry tables and nothing else. A second
+provisioned dashboard, `loop.json`, validated in CI like `vllm.json`.
 
 **6.5** *Acceptance:* `make loop` runs every stage in order. The README carries the diagram,
 setup steps, and numbers copied from one recorded run with the command beside each.
@@ -426,10 +443,10 @@ Deferred on purpose. Building these now is what kills the project before it ship
 |---|---|---|
 | Trainer and server cannot share the GPU | Loop becomes batched, not continuous | Sprint 0 S0-2 measures it before any code depends on the answer |
 | Eval contamination via near-duplicates | Scores look good, model is not | Planted-duplicate test in 3.3, eval set never enters curation input |
-| Catastrophic forgetting | Target set improves, general ability drops | Retention set in 6.2 gates alongside the main set |
+| Catastrophic forgetting | Target set improves, general ability drops | Regression set in 5.6 gates alongside the main set |
 | Trace writes slow the token path | Regression in the one thing the stack was built to do | Off-path writer in 1.3, latency panel checked at every sprint demo |
 | Judge score variance swamps real improvement | Gate promotes noise | Sprint 2 measures run-to-run variance first, bar set above it |
-| Too few failures to hit the training threshold | Loop never fires | Prompt bank in 6.1 tuned to produce a realistic failure rate |
+| Too few failures to hit the training threshold | Loop never fires | Prompt bank in 1.8 tuned to produce a realistic failure rate |
 
 ---
 
