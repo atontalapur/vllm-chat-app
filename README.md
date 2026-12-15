@@ -199,10 +199,10 @@ $0.249/hr), vLLM 0.28.0 serving Qwen2.5-7B-Instruct, which is also the judge.
 make loop
 ```
 
-The loop stopped three times on problems the laptop rehearsal could not reach, and was
+The loop stopped four times on problems the laptop rehearsal could not reach, and was
 resumed each time from the stage that failed, with `make curate train gate promote`,
-`make train gate promote` and `make serving gate promote`. Capture ran once. The fixes are
-in the repo:
+`make train gate promote` (twice) and `make serving gate promote`. Capture ran once. The
+fixes are in the repo:
 
 | Stopped at | Cause | Fix |
 |---|---|---|
