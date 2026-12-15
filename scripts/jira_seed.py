@@ -1,14 +1,25 @@
 """Seed the Jira project from docs/jira/backlog.json.
 
 The backlog file is the source of truth for epics, sprints, and stories. This
-script pushes it into Jira Cloud so the board and the plan document cannot
-drift: edit the JSON, re-run, and only the missing issues are created.
+script pushes it into Jira Cloud so the board and the plan document do not
+drift: add to the JSON and re-run to create the missing issues, or edit an
+entry and re-run with --update to push the new text to the issue it already has.
 
-Three modes:
+Four modes:
 
     python scripts/jira_seed.py --dry-run          # print what would be created
     python scripts/jira_seed.py --csv out.csv      # Jira CSV import, no credentials
-    python scripts/jira_seed.py                    # create via REST API
+    python scripts/jira_seed.py                    # create what is missing via REST API
+    python scripts/jira_seed.py --update           # the same, and rewrite existing issues
+
+--update overwrites the summary, description, points and labels of every issue
+already created, and the name and goal of every sprint, with what the JSON
+says. Text edited by hand in Jira is lost. It never deletes: a story removed
+from the JSON keeps its issue, which has to be closed by hand.
+
+A closed sprint takes no more issues (Jira only moves issues into future or
+active sprints), so stories added to one are created and left out of it, with
+a warning.
 
 The API mode needs, in the environment or .env:
 
@@ -150,6 +161,18 @@ class Jira:
         created = self.request("POST", "/rest/api/3/issue", {"fields": fields})
         return str(created["key"])
 
+    def update_issue(self, key: str, fields: dict[str, Any]) -> None:
+        self.request("PUT", f"/rest/api/3/issue/{key}", {"fields": fields})
+
+    def update_sprint(self, sprint_id: int, name: str, goal: str) -> None:
+        # POST is the partial update: fields left out keep their value, and
+        # name and goal are the two a closed sprint still accepts.
+        self.request("POST", f"/rest/agile/1.0/sprint/{sprint_id}", {"name": name, "goal": goal})
+
+    def sprint_state(self, sprint_id: int) -> str:
+        sprint = self.request("GET", f"/rest/agile/1.0/sprint/{sprint_id}")
+        return str(sprint["state"])
+
     def create_sprint(self, board_id: int, name: str, goal: str) -> int:
         sprint = self.request(
             "POST",
@@ -219,7 +242,7 @@ def dry_run(backlog: dict[str, Any]) -> None:
             print(f"  [{s['type']:<5}] {s['id']:<5} {s['summary']}  ({pts}, {epics[s['epic']]})")
 
 
-def seed(backlog: dict[str, Any]) -> None:
+def seed(backlog: dict[str, Any], update: bool = False) -> None:
     load_env_file()
     missing = [
         k
@@ -230,42 +253,54 @@ def seed(backlog: dict[str, Any]) -> None:
         sys.exit(f"missing env: {', '.join(missing)} (see module docstring)")
 
     jira = Jira(os.environ["JIRA_BASE_URL"], os.environ["JIRA_EMAIL"], os.environ["JIRA_API_TOKEN"])
-    project = os.environ["JIRA_PROJECT_KEY"]
-    state = load_state()
+    sync(jira, os.environ["JIRA_PROJECT_KEY"], backlog, load_state(), update)
 
+
+def sync(
+    jira: Jira, project: str, backlog: dict[str, Any], state: dict[str, Any], update: bool
+) -> None:
     points_field = jira.story_points_field(project)
     if points_field is None:
         print("warning: no story points field found; points will not be set")
 
     for epic in backlog["epics"]:
+        text: dict[str, Any] = {
+            "summary": epic["summary"],
+            "description": adf(epic["description"], []),
+        }
         if epic["id"] in state["epics"]:
+            if update:
+                jira.update_issue(state["epics"][epic["id"]], text)
+                print(f"epic  {epic['id']} updated")
             continue
         key = jira.create_issue(
-            {
-                "project": {"key": project},
-                "issuetype": {"name": "Epic"},
-                "summary": epic["summary"],
-                "description": adf(epic["description"], []),
-            }
+            {"project": {"key": project}, "issuetype": {"name": "Epic"}, **text}
         )
         state["epics"][epic["id"]] = key
         save_state(state)
         print(f"epic  {epic['id']} -> {key}")
 
     for story in backlog["stories"]:
-        if story["id"] in state["stories"]:
-            continue
-        fields: dict[str, Any] = {
-            "project": {"key": project},
-            "issuetype": {"name": story["type"]},
+        text = {
             "summary": story["summary"],
             "description": adf(story["description"], story["acceptance"]),
-            "parent": {"key": state["epics"][story["epic"]]},
             "labels": [story["epic"], f"sprint-{story['sprint']}"],
         }
         if points_field and story["points"] is not None:
-            fields[points_field] = story["points"]
-        key = jira.create_issue(fields)
+            text[points_field] = story["points"]
+        if story["id"] in state["stories"]:
+            if update:
+                jira.update_issue(state["stories"][story["id"]], text)
+                print(f"story {story['id']} updated")
+            continue
+        key = jira.create_issue(
+            {
+                "project": {"key": project},
+                "issuetype": {"name": story["type"]},
+                "parent": {"key": state["epics"][story["epic"]]},
+                **text,
+            }
+        )
         state["stories"][story["id"]] = key
         save_state(state)
         print(f"story {story['id']} -> {key}")
@@ -277,9 +312,17 @@ def seed(backlog: dict[str, Any]) -> None:
             state["sprints"][sid] = jira.create_sprint(board, sprint["name"], sprint["goal"])
             save_state(state)
             print(f"sprint {sprint['name']} -> id {state['sprints'][sid]}")
+        elif update:
+            jira.update_sprint(state["sprints"][sid], sprint["name"], sprint["goal"])
+            print(f"sprint {sprint['name']} updated")
         keys = [
             state["stories"][s["id"]] for s in backlog["stories"] if s["sprint"] == sprint["id"]
         ]
+        # Jira refuses to move issues into a closed sprint, and one refusal
+        # would end the run before the later sprints are filled.
+        if jira.sprint_state(state["sprints"][sid]) == "closed":
+            print(f"warning: {sprint['name']} is closed, its {len(keys)} issues were not moved")
+            continue
         jira.move_to_sprint(state["sprints"][sid], keys)
 
     print(
@@ -292,6 +335,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--dry-run", action="store_true", help="print the plan, touch nothing")
     parser.add_argument("--csv", type=Path, help="write a Jira CSV import file instead")
+    parser.add_argument(
+        "--update",
+        action="store_true",
+        help="also overwrite existing issues and sprint goals with the backlog's text",
+    )
     args = parser.parse_args()
 
     backlog = json.loads(BACKLOG.read_text())
@@ -304,7 +352,7 @@ def main() -> None:
     elif args.csv:
         write_csv(backlog, args.csv)
     else:
-        seed(backlog)
+        seed(backlog, update=args.update)
 
 
 if __name__ == "__main__":

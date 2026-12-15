@@ -328,7 +328,9 @@ Jira issue key is the join between them.
 **Source of truth.** `docs/jira/backlog.json` holds every epic, sprint, and story above,
 with acceptance criteria. `scripts/jira_seed.py` pushes it into Jira and remembers created
 keys in `docs/jira/.keys.json` (gitignored), so re-running after an edit creates only what
-is missing. `--dry-run` prints the plan, `--csv` produces an import file if you would rather
+is missing. An edit to an entry that already has an issue reaches Jira only with `--update`,
+which overwrites the issue's text and the sprint goals from the JSON. A removed entry keeps
+its issue until it is closed by hand. `--dry-run` prints the plan, `--csv` produces an import file if you would rather
 not hand the script a token.
 
 **Project setup, done once by hand.** Create a Scrum project (not Kanban, sprints need a
