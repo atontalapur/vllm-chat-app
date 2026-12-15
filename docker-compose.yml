@@ -285,6 +285,10 @@ services:
       # trainer trains on exactly what is served, and cannot fetch another.
       HF_HOME: /hf-cache
       HF_HUB_OFFLINE: "1"
+      # transformers fetches optional compiled kernels from the Hub when the
+      # kernels package is installed, and fails offline when they are not in
+      # the cache. Off: the trainer uses the stock PyTorch code paths.
+      USE_HUB_KERNELS: "NO"
       HF_TOKEN: ${HF_TOKEN:-}
     volumes:
       - hf-cache:/hf-cache:ro
