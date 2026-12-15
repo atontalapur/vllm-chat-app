@@ -44,6 +44,13 @@ services:
       - --enable-lora
       - --max-lora-rank=${VLLM_MAX_LORA_RANK:-32}
       - --max-loras=${VLLM_MAX_LORAS:-2}
+      # Schema-constrained output with no free whitespace. The JSON grammar
+      # otherwise allows any amount of it, and at temperature 0 the judge can
+      # emit newlines until max_tokens and never finish its verdict.
+      # The backend is named because vLLM rejects the whitespace option
+      # under the default "auto".
+      - --structured-outputs-config.backend=xgrammar
+      - --structured-outputs-config.disable_any_whitespace=true
     environment:
       # Empty unless the configured model is gated.
       HF_TOKEN: ${HF_TOKEN:-}
