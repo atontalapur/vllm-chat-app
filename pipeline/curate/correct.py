@@ -191,7 +191,7 @@ def main() -> int:
     if not dsn:
         print("error: CURATE_DB_URL is not set", file=sys.stderr)
         return 2
-    bank_path = Path(os.environ.get("BANK", "pipeline/bank/worldcup-bank-v1.jsonl"))
+    bank_path = Path(os.environ.get("BANK", "pipeline/bank/worldcup-bank-v2.jsonl"))
     try:
         items = bank.load(bank_path)
     except (bank.BankError, OSError) as exc:

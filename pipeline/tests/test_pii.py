@@ -97,9 +97,10 @@ def test_cricket_text_is_left_alone(text: str) -> None:
     assert not counts
 
 
-def test_the_whole_prompt_bank_passes_through_unchanged() -> None:
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_the_whole_prompt_bank_passes_through_unchanged(version: str) -> None:
     """Every prompt and gold answer that will actually be exported today."""
-    for item in bank.load(ROOT / "pipeline/bank/worldcup-bank-v1.jsonl"):
+    for item in bank.load(ROOT / f"pipeline/bank/worldcup-bank-{version}.jsonl"):
         for text in (item["prompt"], item["gold"]):
             clean, counts = scrub(text)
             assert clean == text, (item["id"], dict(counts))

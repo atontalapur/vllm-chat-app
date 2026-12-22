@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from pipeline.bank import bank  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-BANK = ROOT / "pipeline/bank/worldcup-bank-v1.jsonl"
+BANKS = sorted((ROOT / "pipeline/bank").glob("worldcup-bank-v*.jsonl"))
 EVAL_SET = ROOT / "pipeline/eval/worldcup-v1.jsonl"
 
 
@@ -37,8 +37,20 @@ def write(tmp_path: Path, *facts: dict[str, Any]) -> Path:
     return path
 
 
-def test_the_checked_in_bank_is_valid_and_clear_of_the_eval_set() -> None:
-    assert bank.validate(BANK, EVAL_SET) == []
+@pytest.mark.parametrize("path", BANKS, ids=lambda p: p.stem)
+def test_the_checked_in_bank_is_valid_and_clear_of_the_eval_set(path: Path) -> None:
+    assert bank.validate(path, EVAL_SET) == []
+
+
+def test_v2_keeps_every_v1_fact_and_changes_only_the_two_corrected_ones() -> None:
+    """A fact id must keep its meaning: run history is joined on it."""
+    v1, v2 = (
+        {f["id"]: f for f in map(json.loads, path.read_text(encoding="utf-8").splitlines())}
+        for path in BANKS[:2]
+    )
+
+    assert set(v1) < set(v2)
+    assert {i for i in v1 if v1[i] != v2[i]} == {"wb-003", "wb-005"}
 
 
 def test_each_prompt_becomes_an_eval_schema_item() -> None:

@@ -308,7 +308,7 @@ def main() -> int:
         print("error: CURATE_DB_URL is not set", file=sys.stderr)
         return 2
     data_dir = Path(os.environ.get("DATA_DIR", "/data"))
-    bank_path = Path(os.environ.get("BANK", "pipeline/bank/worldcup-bank-v1.jsonl"))
+    bank_path = Path(os.environ.get("BANK", "pipeline/bank/worldcup-bank-v2.jsonl"))
     try:
         fraction = float(os.environ.get("HOLDOUT_FRACTION", "0.25") or "0.25")
         bank_items = {item["id"]: item for item in bank.load(bank_path)}

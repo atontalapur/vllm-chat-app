@@ -401,7 +401,7 @@ make curate                  # stage 2: failed traces in, a dataset and held-out
 ```
 
 `make capture` is the synthetic user. It sends each prompt in
-`pipeline/bank/worldcup-bank-v1.jsonl` through `/chat/stream`, has the rubric judge score
+`pipeline/bank/worldcup-bank-v2.jsonl` through `/chat/stream`, has the rubric judge score
 the answer against the bank item's claims, and posts a thumbs-down to `/feedback` for every
 miss. Per-prompt outcomes land in `data/capture/last-run.json`. See
 [pipeline/bank/README.md](../pipeline/bank/README.md).

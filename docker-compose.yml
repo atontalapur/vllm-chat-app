@@ -233,7 +233,7 @@ services:
       JUDGE_URL: ${VLLM_BASE_URL:-http://vllm:8000/v1}
       JUDGE_MODEL: ${MODEL_ID:-Qwen/Qwen2.5-7B-Instruct}
       CORRECT_VERIFY: ${CORRECT_VERIFY:-on}
-      BANK: ${BANK:-pipeline/bank/worldcup-bank-v1.jsonl}
+      BANK: ${BANK:-pipeline/bank/worldcup-bank-v2.jsonl}
       # Stage 4, the gate. See pipeline/gate/decide.py for the rule and for
       # why the tolerance is what it is. An empty GATE_TARGET_SET skips it.
       GATE_REGRESSION_TOLERANCE: "${GATE_REGRESSION_TOLERANCE-0.05}"
