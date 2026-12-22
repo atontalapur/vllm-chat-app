@@ -61,6 +61,34 @@ If the loop stops partway, repeat the same variables on the resumed command, for
 `TRAIN_EPOCHS=6 make train gate promote`. Without them training falls back to 3 epochs. The
 adapter's `manifest.json` and its `training_runs` row record the values used.
 
+## Restoring run 1's registry
+
+A new box starts with an empty database, so the registry would show runs 2 and 3 but not
+run 1. To keep all three, load run 1's dump before the first `make up`, with `.env` filled in
+and the dump copied to the box:
+
+```bash
+docker compose up -d --wait postgres
+
+# The dump has the grants but not the roles they name. Create the roles first.
+docker compose run --rm -T --entrypoint sh db-migrate -c \
+  'psql -v ON_ERROR_STOP=1 -v api="$API_DB_PASSWORD" -v curator="$CURATOR_DB_PASSWORD"' <<'SQL'
+CREATE ROLE api_writer LOGIN PASSWORD :'api';
+CREATE ROLE curator LOGIN PASSWORD :'curator';
+SQL
+
+gunzip -c traces-dump.sql.gz | docker compose exec -T postgres \
+  psql -U traces -d traces -q -1 -v ON_ERROR_STOP=1
+
+make up
+```
+
+Do not skip the roles. The dump marks every migration as applied, so `db-migrate` would report
+success without creating them, and the api and the curation job could not log in.
+
+The restore is one transaction. On a database that already has tables it fails and changes
+nothing.
+
 ## Expected size
 
 Estimates, from run 1's 1.0 s per step and at most 354 training examples (run 1's 106 plus up
