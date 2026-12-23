@@ -52,6 +52,8 @@ services:
     environment:
       TRAIN_BASE_MODEL: ${LOCAL_TRAIN_BASE_MODEL:-HuggingFaceTB/SmolLM2-135M-Instruct}
       TRAIN_QUANTIZE: "0"
+      # No rented GPU here, so no cost to record.
+      GPU_USD_PER_HOUR: ""
       HF_HOME: /data/hf-cache
       HF_HUB_OFFLINE: "0"
     volumes: !override

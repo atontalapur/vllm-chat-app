@@ -82,13 +82,16 @@ one pointed at a model that does not exist:
 `GPU_USD_PER_HOUR` is the box's hourly price. With it set, each run records wall clock
 times that price (the 0.0073 above is 87.5 s at a made-up 0.30, to exercise the column).
 Unset, the cost stays empty.
+`.env.example` sets it to run 1's 0.249, so change it to the price of the box you rent.
+`LOCAL=1` runs record no cost.
 
 One gap: if the database write fails after the adapter is on disk, the adapter has no row
 and the run stays `running`. The job exits non-zero and says so. Nothing repairs it yet.
 
 ## Settings
 
-All optional. Defaults are in `config.py` and listed in `.env.example`.
+All optional. Defaults are in `config.py` and listed in `.env.example`. The values chosen for
+loop runs 2 and 3 are in [docs/loop-runs.md](../../docs/loop-runs.md).
 
 | Variable | Default | |
 |---|---|---|
@@ -100,7 +103,7 @@ All optional. Defaults are in `config.py` and listed in `.env.example`.
 | `TRAIN_BATCH_SIZE` / `TRAIN_GRAD_ACCUM` | 4 / 1 | |
 | `TRAIN_MAX_LENGTH` | 1024 | Tokens. Longer examples are truncated |
 | `TRAIN_SEED` | 42 | |
-| `GPU_USD_PER_HOUR` | unset | Price used for a run's recorded cost |
+| `GPU_USD_PER_HOUR` | unset (0.249 in `.env.example`) | Price used for a run's recorded cost |
 | `TRAIN_QUANTIZE` | 1 | 0 only for the CPU smoke run |
 
 ## Choices
