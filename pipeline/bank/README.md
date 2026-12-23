@@ -57,10 +57,22 @@ venues, semi-finals and the T20 and women's finals the eval set skips.
 
 ## Provenance
 
-**Drafted by a model on 2026-12-08 and not yet checked by hand.** The eval set's rule is
-that every fact is verified against scorecards before commit. This file has not had that
-pass. Until it has, a wrong `gold` here becomes a wrong training target, so check it before
-any adapter trained from it is promoted. Record the date here when done.
+**Drafted by a model on 2026-12-08. Checked against Wikipedia on 2026-12-21, also by a model.
+Not yet checked by hand.** The eval set's rule is that a person verifies every fact against
+scorecards before commit, and this file still needs that pass. A wrong `gold` here becomes a
+wrong training target, so do it before any adapter trained from the bank is promoted. Record
+the date here when done.
+
+The 2026-12-21 check compared all 54 gold answers and `must_state` claims with the tournament,
+final and player articles. No score, margin, name or venue was wrong. Two facts are true only
+of the men's tournament and do not say so:
+
+| Fact | Says | Problem | Change for `v2` |
+|---|---|---|---|
+| `wb-005` | 1987 was the first World Cup held outside England | India hosted the 1978 Women's World Cup | Say "men's" in the first and third prompts, the claim and the gold |
+| `wb-003` | 1987 was the first tournament at 50 overs | The 1978 Women's World Cup was 50 overs per side | Say "men's" in the gold |
+
+`v1` is left as it is because a dataset has been built from it.
 
 ## Validate
 
