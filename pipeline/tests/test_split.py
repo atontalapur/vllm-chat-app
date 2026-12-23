@@ -127,17 +127,18 @@ def test_a_damaged_manifest_stops_the_run(tmp_path: Path) -> None:
         split.HoldoutManifest(path).hashes()
 
 
-def test_the_bank_splits_into_two_usable_sides() -> None:
+@pytest.mark.parametrize(("version", "low", "high"), [("v1", 25, 55), ("v2", 90, 145)])
+def test_the_bank_splits_into_two_usable_sides(version: str, low: int, high: int) -> None:
     """At the default fraction the real bank must leave enough on each side,
     and most held-out prompts must have a sibling phrasing in training, or the
     held-out score measures facts the adapter never saw."""
-    items = bank.load(ROOT / "pipeline/bank/worldcup-bank-v1.jsonl")
+    items = bank.load(ROOT / f"pipeline/bank/worldcup-bank-{version}.jsonl")
     by_hash = {split.prompt_hash(i["prompt"]): i["id"] for i in items}
 
     result = split.assign(by_hash, set(), set(), 0.25)
 
     held_facts = [bank.fact_id(by_hash[h]) for h in result.holdout]
     train_facts = {bank.fact_id(by_hash[h]) for h in result.train}
-    assert 25 <= len(result.holdout) <= 55
+    assert low <= len(result.holdout) <= high
     with_sibling = sum(1 for fact in held_facts if fact in train_facts)
     assert with_sibling / len(held_facts) > 0.9

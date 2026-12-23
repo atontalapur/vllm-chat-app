@@ -5,6 +5,7 @@ Questions with known answers, used to make failures on demand and to correct the
 | File | What |
 |---|---|
 | `worldcup-bank-v1.jsonl` | 54 facts, three phrasings each, 162 prompts. Versioned in the filename: once a dataset has been built from it, add a `v2`, do not edit in place |
+| `worldcup-bank-v2.jsonl` | 157 facts, 471 prompts. The default. Every `v1` fact under the same id, plus 103 new ones |
 | `bank.py` | Loader and validator. Runs in CI |
 
 ## Why it exists
@@ -45,6 +46,26 @@ change: whether a correction carries over to different words.
 
 That limits what the held-out score means. It is **held-out prompts, not held-out facts**.
 The set with unseen facts is `pipeline/eval/worldcup-v1.jsonl`, and the gate reports both.
+
+## What `v2` changes
+
+Run 1 held out 32 items, too few for the gate to tell a gain of 0.109 from noise, and almost
+every `v1` prompt is now in its training or held-out set. `v2` exists to fix both.
+
+- `wb-055` to `wb-157` are new: tournament run and wicket leaders, semi-finals, hosts, captains,
+  final awards, T20 World Cups up to 2026, and women's tournaments.
+- `wb-005` and `wb-003` now say "men's". The 1978 Women's World Cup was played in India at 50
+  overs per side, so both were wrong as written.
+
+Measured with the pinned embedding model and the default thresholds: 329 prompts are neither
+too close to an eval prompt nor already used by run 1. If the model fails all of them, the
+split gives 248 for training and 81 held out. None of the new prompts is within 0.80 of an
+eval prompt.
+
+**Provenance.** Written by a model on 2026-12-21. Each new fact was matched by script against
+the text of the Wikipedia article named in its `notes`. That is one source, and **no fact has
+been checked by hand**. Check `wb-061` first: the 1983 article gives David Gower 334 runs in its
+summary box and 384 in its run table, and the bank uses 384.
 
 ## Distance from the eval set
 

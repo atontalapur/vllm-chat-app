@@ -1,6 +1,6 @@
 """The prompt bank: questions with known answers, for making failures on demand.
 
-    python3 pipeline/bank/bank.py pipeline/bank/worldcup-bank-v1.jsonl \
+    python3 pipeline/bank/bank.py pipeline/bank/worldcup-bank-v2.jsonl \
         --eval-set pipeline/eval/worldcup-v1.jsonl
 
 A real deployment gets its failures from users. This stack has none, so
