@@ -216,7 +216,7 @@ fixes are in the repo:
 | Capture | 162 prompts sent, 144 answers judged wrong and rated down, 17 rated up, 1 error |
 | Curate | 144 selected. 1 rejected as truncated, 0 duplicates, 5 too close to the eval sets. 138 corrections verified |
 | Export | 106 training examples in `ds-20261214T233044Z-5a7a62ed`, 32 held out |
-| Train | trigger: "106 new examples, threshold 20". Adapter `ad-20261215T021135Z-2967cef2`, 3 epochs, 81 steps, 80.4 s, final loss 0.6223 |
+| Train | trigger: "106 new examples, threshold 20". Adapter `ad-20261215T021135Z-2967cef2`, 3 epochs, 81 steps, 80.4 s, mean training loss 0.6223 |
 | Train, memory | 8.70 GB peak in PyTorch's allocator. Serving held 20.1 GB before the handoff and 0 after the stop |
 | Train, downtime | 187 s without serving: stop vLLM, train, start vLLM, wait for healthy |
 | Train, cost | $0.0056 for the 80.4 s of training at $0.249/hr. Worked out by hand: the rate was not set for the run, so the registry holds no cost |
@@ -257,8 +257,36 @@ is the rejected one, and the box was returned to the base model afterwards.
 vLLM and the api were not restarted between any of these, and
 `active_model_fallbacks_total` stayed at 0.
 
-Not measured: a promoted adapter's effect on the thumbs-down rate, because this run's
-adapter did not pass the gate.
+**Loop runs 2 and 3, 2026-12-23.** Same card and model, on a box at $0.228/hr. The settings
+were fixed before either run, in [docs/loop-runs.md](docs/loop-runs.md). Run 2 was rejected
+for a drop on the target set, so run 3 used the lower learning rate set aside for that case.
+
+| | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| Epochs, learning rate | 3, 2e-4 | 6, 2e-4 | 6, 1e-4 |
+| Training examples | 106 | 313 | 313, the same dataset |
+| Held-out items | 32 | 100 | 100 |
+| Held-out failures | 0.188 to 0.297 | 0.198 to 0.408 | 0.198 to 0.325 |
+| Difference, 95% interval | +0.109, -0.031 to +0.250 | +0.210, +0.120 to +0.300 | +0.128, +0.043 to +0.212 |
+| Better / worse items | 7 / 4 | 38 / 10 | 28 / 14 |
+| Regression (`general-v1`) | 0.000 | -0.033 | -0.033 |
+| Target (`worldcup-v1`) | -0.048 | **-0.053** | -0.048 |
+| Training time, cost | 80.4 s, $0.0056 | 517.0 s, $0.0327 | 456.7 s, $0.0289 |
+| Gate | reject | **reject** | **promote** |
+| Adapter | `ad-20261215T021135Z-2967cef2` | `ad-20261223T063007Z-7c269458` | `ad-20261223T083347Z-a41f16d8` |
+
+Run 3's adapter is the first one the gate passed, and `make promote` put it into service.
+
+- Run 3 only just passed. The target set may drop by 0.05. Run 3 was 0.002 inside that and
+  run 2 was 0.003 outside. The gap between them is a quarter of a point on one item out of
+  52, so this does not show that run 3 is the safer adapter.
+- Run 2 scored higher on the held-out set, and the gate still rejected it.
+- The target set holds facts the adapters never train on. It fell by about 0.05 in all three
+  runs. Each 95% interval includes zero, so no single run proves a drop.
+- Runs 2 and 3 were gated on the same 100 held-out prompts, which gave chance two openings.
+
+Not measured: the promoted adapter's effect on the thumbs-down rate. The box was destroyed
+after run 3, before the adapter had served any traffic.
 
 The spikes measured that training cannot share the card with serving. This run agrees:
 8.70 GB of training next to 20.1 GB of serving does not fit in 24 GB.
@@ -575,7 +603,8 @@ The box bills by the minute, so shutdown is part of the procedure.
 | Start | `docker compose up -d` | first boot 5 to 10 minutes |
 | Stop containers | `docker compose down` | box still billing |
 | Free the disk | `docker compose down -v` | deletes cached weights, next start re-downloads 15GB |
-| Stop paying | destroy or stop the instance in the provider console | the only step that stops billing |
+| Stop the box after a run (Vast) | `scripts/run-then-stop.sh make loop` | GPU billing ends, storage is still billed |
+| Stop paying | destroy or stop the instance in the provider console | destroying is the only step that ends all billing |
 
 Volume behaviour differs by provider, and getting it wrong means downloading the model
 again. On Vast, destroying an instance destroys its disk. RunPod network volumes survive

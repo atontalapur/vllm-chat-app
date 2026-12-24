@@ -1,7 +1,11 @@
 # Settings for loop runs 2 and 3
 
 Set on 2026-12-21, before either run, so the settings cannot be picked to suit the result.
-Run 1 is in the [README](../README.md).
+All three runs' results are in the [README](../README.md).
+
+Both runs were done on 2026-12-23. Run 2 was rejected for a target set drop of 0.053, so run 3
+used the exception below: 6 epochs at 1e-4. It was promoted. [What happened](#what-happened)
+has the details.
 
 | | Run 1 (done) | Run 2 | Run 3 |
 |---|---|---|---|
@@ -37,6 +41,9 @@ adapter if so.
 
 ## Commands
 
+Run these inside `tmux`, through `scripts/run-then-stop.sh` so that the box does not bill for
+hours after the run ends (`docs/commands.md`, section 7).
+
 On the box, with `worldcup-bank-v2` merged and run 1's `datasets/`, `holdout/` and `adapters/`
 copied into `data/`. Without them, prompts that run 1 held out could be trained on.
 
@@ -45,13 +52,13 @@ price, 0.249.
 
 ```bash
 # Run 2
-TRAIN_EPOCHS=6 make loop
+TRAIN_EPOCHS=6 scripts/run-then-stop.sh make loop
 
 # Run 3
-FORCE=1 TRAIN_EPOCHS=10 make loop
+FORCE=1 TRAIN_EPOCHS=10 scripts/run-then-stop.sh make loop
 
 # Run 3, if run 2 dropped the regression or target set past the tolerance
-FORCE=1 TRAIN_EPOCHS=6 TRAIN_LEARNING_RATE=1e-4 make loop
+FORCE=1 TRAIN_EPOCHS=6 TRAIN_LEARNING_RATE=1e-4 scripts/run-then-stop.sh make loop
 ```
 
 Run 3 needs `FORCE=1`. Run 2 will have used nearly every bank prompt, so fewer than
@@ -108,3 +115,34 @@ The recorded cost covers training only. Capture, the gate and the downloads are 
 - If run 2 is promoted, run 3 is compared with run 2's adapter, not the base model.
 - Both runs are gated on largely the same held-out prompts. Two tries give chance two
   openings, so report both results, not just the better one.
+
+## What happened
+
+| | Run 2 | Run 3 |
+|---|---|---|
+| Rated down and selected | 421 | 418 |
+| Rejected as near a training or held-out prompt | 139 | 411 |
+| Rejected as truncated / too close to the eval sets | 2 / 5 | 2 / 5 |
+| Corrections verified | 275 | 0 |
+| New training examples / held-out items | 207 / 68 | 0 / 0 |
+| Dataset | `ds-20261223T062038Z-fcd7fba6` | the same one |
+| Steps, mean training loss | 474, 0.318 | 474, 0.358 |
+| Peak training memory | 8.73 GB | 8.73 GB |
+| Without serving | not comparable, see below | 570 s |
+
+Run 3 found nothing new, as expected, and `FORCE=1` made it train on run 2's dataset. The two
+runs therefore differ only in learning rate.
+
+**Run 2 stopped once.** Training finished, then vLLM could not start again. Ubuntu's automatic
+updates had replaced the NVIDIA driver during the run (580.95.05 to 580.196.07), so the loaded
+kernel module no longer matched the libraries. The updates were turned off, the module was
+reloaded, and the run resumed with `make gate promote`. The adapter was not retrained.
+
+**The box needed the NVIDIA container toolkit.** `daemon.json` already listed the `nvidia`
+runtime, but the toolkit was not installed and `make up` failed.
+
+**The box sat idle for about 18.5 hours after run 3**, because nothing stopped it. It was up for
+about 23.7 hours, or about $5.40 at $0.228/hr before storage and bandwidth. About $4.20 of that
+was idle time. `scripts/run-then-stop.sh` was written because of this.
+
+The setup steps for the first two problems are in [commands.md](commands.md), section 2.

@@ -108,6 +108,20 @@ for i in $(seq 1 60); do
 done
 ```
 
+The `nvidia` runtime being listed in `/etc/docker/daemon.json` does not mean the toolkit is
+installed. Check with `nvidia-ctk --version`.
+
+### Turn off automatic updates
+
+Ubuntu can replace the NVIDIA driver in the middle of a run. Containers that are already up keep
+working, but vLLM cannot start again after training. This stopped loop run 2.
+
+```bash
+systemctl disable --now apt-daily.timer apt-daily-upgrade.timer
+# An update may already be running. Let it finish.
+while [ "$(systemctl is-active apt-daily-upgrade.service)" = activating ]; do sleep 10; done
+```
+
 ### The gate
 
 ```bash
@@ -300,6 +314,8 @@ If no queue forms, raise `--concurrency` or lower `VLLM_MAX_NUM_SEQS` in `.env` 
 | `bind: Address already in use` | local port taken | change the left-hand port: `-L 3001:localhost:3000` |
 | `Could not get lock` on apt | unattended-upgrades | the retry loop in section 2 |
 | `nvidia-ctk: command not found` | toolkit install lost the apt lock | rerun the install |
+| `could not select device driver "nvidia"` | container toolkit not installed, even if `daemon.json` lists it | install it, section 2 |
+| `Driver/library version mismatch` | an automatic update replaced the driver | turn updates off (section 2), then reboot the box |
 | vLLM exits with a KV-cache error | context window too large for the card | lower `VLLM_MAX_MODEL_LEN` in `.env`, restart |
 | vLLM OOMs at startup | other processes hold VRAM | lower `VLLM_GPU_MEMORY_UTILIZATION` to `0.85` |
 | Dashboard panels empty | no traffic in the last minute, or wrong time range | send a chat message; set range to Last 15 minutes |
@@ -320,12 +336,35 @@ docker compose restart vllm   # or just the one
 
 ## 7. Teardown
 
+### Stop the box when a run ends
+
+On Vast, start long runs through this script, inside `tmux`:
+
+```bash
+scripts/run-then-stop.sh make loop
+```
+
+It stops the box 30 minutes after the command ends, whether the command worked or not, and
+after 6 hours if it never ends. Change these with `GRACE_MIN` and `MAX_HOURS`. Ctrl-C cancels
+the stop.
+
+Copy the results off during those 30 minutes. A stopped box keeps its disk, but Vast can rent
+its GPU to someone else and then the box may not start again. Storage is billed until you
+destroy it.
+
+The script uses the key Vast puts on each instance, and checks it before running anything. It
+makes one call at the start and then at most 10, 30 seconds apart, to stay under Vast's rate
+limit. The stop has been tested against a stand-in for Vast's API, not yet on a real box, so
+check the console the first time.
+
+### By hand
+
 ```bash
 docker compose down
 ```
 
 Then **destroy or stop the instance in the Vast console**. Exiting SSH does not stop
-billing. `docker compose down` does not stop billing. Only the console does.
+billing, and neither does `docker compose down`.
 
 Volume behaviour differs by provider, and getting it wrong costs a 15GB re-download:
 
