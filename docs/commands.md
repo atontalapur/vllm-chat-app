@@ -346,7 +346,8 @@ scripts/run-then-stop.sh make loop
 
 It stops the box 30 minutes after the command ends, whether the command worked or not, and
 after 6 hours if it never ends. Change these with `GRACE_MIN` and `MAX_HOURS`. Ctrl-C cancels
-the stop.
+the stop. Losing the terminal does not, but it can end the run early, which is why it needs
+`tmux`.
 
 Copy the results off during those 30 minutes. A stopped box keeps its disk, but Vast can rent
 its GPU to someone else and then the box may not start again. Storage is billed until you

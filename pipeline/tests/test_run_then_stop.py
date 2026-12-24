@@ -162,7 +162,7 @@ def test_losing_the_terminal_does_not_cancel_the_stop(box):
     wait_for_command(box)
     os.killpg(process.pid, signal.SIGHUP)
     process.communicate(timeout=20)
-    assert process.returncode == 0
+    # The command itself may be ended: on Ubuntu `timeout` acts on the hangup.
     assert len(stops((box.dir / "calls").read_text().splitlines())) == 1
 
 
@@ -174,5 +174,5 @@ def test_a_command_past_the_limit_is_ended_and_the_box_stopped(box):
     code, err, calls = box("true", MAX_HOURS="3")
     assert code == 124
     assert " 3h true" in (box.dir / "timeout").read_text()
-    assert "timed out after 3 h" in err
+    assert "past the 3 h limit" in err
     assert len(stops(calls)) == 1

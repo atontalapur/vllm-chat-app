@@ -14,7 +14,7 @@
 #   GRACE_MIN   wait this long between the command ending and the stop (default 30)
 #
 # Ctrl-C cancels the stop, during the command or the wait. Losing the terminal
-# does not.
+# does not cancel it, but can end the command early, so use tmux.
 #
 # The id and key are the ones Vast puts on every instance. The key only works
 # for that instance.
@@ -73,7 +73,7 @@ say "box $id will stop $GRACE_MIN min after this ends, or after $MAX_HOURS h: $*
 # --foreground: compose needs the terminal, and Ctrl-C has to reach the command.
 code=0
 timeout --foreground -k 60 "${MAX_HOURS}h" "$@" || code=$?
-[ "$code" -ne 124 ] || say "timed out after $MAX_HOURS h"
+[ "$code" -ne 124 ] || say "ended early: past the $MAX_HOURS h limit, or the terminal was lost"
 
 say "command exited $code. Stopping box $id in $GRACE_MIN min. Ctrl-C keeps it running."
 sleep $((GRACE_MIN * 60))
