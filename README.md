@@ -285,6 +285,21 @@ Run 3's adapter is the first one the gate passed, and `make promote` put it into
   runs. Each 95% interval includes zero, so no single run proves a drop.
 - Runs 2 and 3 were gated on the same 100 held-out prompts, which gave chance two openings.
 
+**These scores contain judge errors, found on 2026-12-24.** The judge is shown the reference
+answer and sometimes credits the model with facts from it. On `wc-028` the base model said it
+could not give the details, and the judge marked all three facts as stated. The recorded
+scores and decisions above are left as they were. An estimate with those verdicts removed, from
+a script plus a read of the target answers by a model:
+
+| Corrected estimate | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| Held-out, 95% interval | +0.164, +0.062 to +0.281 | +0.230, +0.145 to +0.318 | +0.152, +0.075 to +0.233 |
+| Target | -0.014 | -0.038 | -0.034 |
+
+On these numbers all three runs would have passed, so the two rejections cannot be relied on.
+It covers only facts wrongly credited, not facts wrongly missed. The judge has to be fixed and
+the saved answers scored again.
+
 Not measured: the promoted adapter's effect on the thumbs-down rate. The box was destroyed
 after run 3, before the adapter had served any traffic.
 
