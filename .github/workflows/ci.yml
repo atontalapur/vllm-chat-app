@@ -33,6 +33,7 @@ jobs:
       - name: Validate eval set
         run: |
           python3 pipeline/eval/validate.py pipeline/eval/worldcup-v1.jsonl
+          python3 pipeline/eval/validate.py pipeline/eval/worldcup-v2.jsonl
           python3 pipeline/eval/validate.py pipeline/eval/general-v1.jsonl
           python3 pipeline/eval/validate.py pipeline/eval/general-v2.jsonl
 
@@ -42,6 +43,7 @@ jobs:
         run: |
           python3 pipeline/bank/bank.py pipeline/bank/worldcup-bank-v1.jsonl --eval-set pipeline/eval/worldcup-v1.jsonl
           python3 pipeline/bank/bank.py pipeline/bank/worldcup-bank-v2.jsonl --eval-set pipeline/eval/worldcup-v1.jsonl
+          python3 pipeline/bank/bank.py pipeline/bank/worldcup-bank-v2.jsonl --eval-set pipeline/eval/worldcup-v2.jsonl
 
       # Grafana silently provisions a dashboard with broken JSON as "no
       # dashboard at all", which on a demo box is discovered at the worst
