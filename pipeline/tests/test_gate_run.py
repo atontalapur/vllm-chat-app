@@ -215,7 +215,7 @@ def test_settings_need_the_server_and_the_base_model():
         gate_run.Settings.from_env({})
     s = gate_run.Settings.from_env({"JUDGE_URL": "http://vllm:8000/v1/", "JUDGE_MODEL": BASE})
     assert (s.base_url, s.base_model) == ("http://vllm:8000/v1", BASE)
-    assert s.regression_set == Path("pipeline/eval/general-v1.jsonl")
+    assert s.regression_set == Path("pipeline/eval/general-v2.jsonl")
     assert s.target_set == Path("pipeline/eval/worldcup-v1.jsonl")
 
 

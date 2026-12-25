@@ -76,7 +76,7 @@ def test_defaults() -> None:
     assert config.threshold == 0.80
     assert config.eval_sets == (
         Path("pipeline/eval/worldcup-v1.jsonl"),
-        Path("pipeline/eval/general-v1.jsonl"),
+        Path("pipeline/eval/general-v2.jsonl"),
     )
 
 

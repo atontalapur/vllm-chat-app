@@ -43,7 +43,14 @@ def saved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
                 "eval_set": {"sha256": sha256_file(eval_set)},
                 "summary": {"set_score": 0.0, "complete": True},
                 "items": [
-                    {"id": i["id"], "response": answer, "score": 0.0, "error": None} for i in items
+                    {
+                        "id": i["id"],
+                        "prompt": i["prompt"],
+                        "response": answer,
+                        "score": 0.0,
+                        "error": None,
+                    }
+                    for i in items
                 ],
             }
             (gate_dir / f"{name}-{side}.json").write_text(json.dumps(payload))
@@ -87,12 +94,21 @@ def test_an_answer_is_judged_once_across_files_and_reruns(saved: dict[str, Any])
     assert len(saved["calls"]) == 16
 
 
-def test_a_different_eval_set_is_refused(
+def test_a_set_with_other_questions_is_refused(
     saved: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
     saved["set"].write_text(saved["set"].read_text().replace("question 0", "edited"))
     assert rescore.main(saved["argv"]) == 1
-    assert "not the set these answers were scored on" in capsys.readouterr().err
+    assert "does not ask the questions these answers are for" in capsys.readouterr().err
+
+
+def test_a_set_with_the_same_questions_and_new_checks_is_used(saved: dict[str, Any]) -> None:
+    saved["set"].write_text(saved["set"].read_text().replace('["x"]', '["x", "y"]'))
+    assert rescore.main(saved["argv"]) == 0
+
+    result = json.loads((saved["out"] / "heldout-candidate.json").read_text())
+    assert result["eval_set"]["sha256"] == sha256_file(saved["set"])
+    assert result["rescored_from"]["eval_set"]["sha256"] != result["eval_set"]["sha256"]
 
 
 def test_a_judge_failure_gives_no_decision(
