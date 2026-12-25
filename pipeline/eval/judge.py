@@ -2,7 +2,7 @@
 
     from pipeline.eval.judge import Judge, score_strings
 
-The contract lives in `rubric-v1.md`, not here. This module implements it and
+The contract lives in `rubric-v2.md`, not here. This module implements it and
 nothing more; the arithmetic comments below quote the rubric so a reader can
 check the two agree.
 
@@ -21,9 +21,14 @@ always, even when the response being graded came from an adapter. See the
 rubric: a judge that follows the active model is a ruler that changes with the
 thing it measures.
 
-**`notes` is never sent.** It holds the trap each item was written around.
-`build_messages` takes only the fields it needs, so there is no path for it to
-leak into a prompt by accident, and a test asserts that.
+**The judge never sees the right answer, and has to quote.** Under rubric-v1 it
+was shown `gold` and credited answers with facts that were only in `gold`. Now
+it gets the question and the answer, and copies out the words that make each
+claim. `align` drops a verdict whose quote is not in the answer.
+
+**`notes` is never sent** either. It holds the trap each item was written
+around. `build_messages` takes only the fields it needs, so there is no path
+for `gold` or `notes` to leak into a prompt by accident, and tests assert that.
 
 Standard library only, like the rest of `pipeline/`: no install step on the GPU
 box.
@@ -38,7 +43,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 
-RUBRIC_VERSION = "rubric-v1"
+RUBRIC_VERSION = "rubric-v2"
 
 _WHITESPACE = re.compile(r"\s+")
 
@@ -62,12 +67,12 @@ def _side_schema(claims: list[str], verdict_key: str) -> dict[str, Any]:
                 "type": "object",
                 "properties": {
                     "claim": {"type": "string", "const": claim},
-                    # Reason before verdict, per the rubric: the model
-                    # justifies before it commits.
-                    "reason": {"type": "string"},
+                    # Quote before verdict, per the rubric: the model finds
+                    # the words before it commits.
+                    "quote": {"type": "string"},
                     verdict_key: {"type": "boolean"},
                 },
-                "required": ["claim", "reason", verdict_key],
+                "required": ["claim", "quote", verdict_key],
                 "additionalProperties": False,
             }
             for i, claim in enumerate(claims)
@@ -93,11 +98,13 @@ def schema_for(must_state: list[str], must_not_claim: list[str]) -> dict[str, An
 
 
 _SYSTEM = (
-    "You grade answers to cricket World Cup questions against a reference answer. "
-    "You are strict and literal. For each claim you are given, decide only whether "
-    "the candidate answer makes that claim. Do not reward fluency, length, or "
-    "confidence. Do not penalise extra correct detail. Write your reason first, "
-    "then the verdict."
+    "You check which claims a candidate answer makes. You are strict and literal. "
+    "You are not told whether the candidate answer is correct, and it is often wrong. "
+    "For each claim, first copy into `quote` the exact words of the candidate answer "
+    "that make the claim, changing nothing. If no words of the candidate answer make "
+    "the claim, `quote` is an empty string. Then give the verdict: true only if the "
+    "quoted words say the same thing as the claim, including every name and number in "
+    "it. A different name or number means false."
 )
 
 
@@ -108,6 +115,26 @@ class JudgeError(Exception):
 def normalise(text: str) -> str:
     """Lower-case, whitespace-collapsed. The same normalisation validate.py uses."""
     return _WHITESPACE.sub(" ", text).strip().lower()
+
+
+_WORD = re.compile(r"\w+")
+
+
+def _words(text: str) -> str:
+    """Words and numbers only, space-separated and padded. `7 × 13`,
+    `7 \\times 13` and `(7 times 13)` come out the same."""
+    return f" {' '.join(_WORD.findall(text.replace('×', ' times ').casefold()))} "
+
+
+def quote_found(quote: str, response: str) -> bool:
+    """Whether the judge's quote really is in the answer it graded.
+
+    Compares whole words in order and ignores punctuation, markdown and maths
+    markup, which a model copying text often changes. An empty quote is never
+    found: it is how the judge says there is nothing to quote.
+    """
+    wanted = _words(quote)
+    return bool(wanted.strip()) and wanted in _words(response)
 
 
 def score_strings(item: dict[str, Any], response: str) -> float | None:
@@ -157,20 +184,17 @@ class ItemScore:
         return any(v.get("claimed") for v in self.must_not_claim)
 
 
-def build_messages(
-    prompt: str, gold: str, response: str, claims: dict[str, Any]
-) -> list[dict[str, str]]:
+def build_messages(prompt: str, response: str, claims: dict[str, Any]) -> list[dict[str, str]]:
     """Assemble the judge prompt.
 
-    Takes the four fields it needs as arguments rather than the whole item, so
-    `notes` has no path into the prompt even by accident.
+    Takes the three fields it needs as arguments rather than the whole item, so
+    `gold` and `notes` have no path into the prompt even by accident.
     """
     must_state = claims.get("must_state") or []
     must_not_claim = claims.get("must_not_claim") or []
 
     lines = [
         f"QUESTION:\n{prompt}",
-        f"\nREFERENCE ANSWER:\n{gold}",
         f"\nCANDIDATE ANSWER:\n{response}",
     ]
     if must_state:
@@ -239,7 +263,7 @@ class Judge:
 
         payload = {
             "model": self.judge_model,
-            "messages": build_messages(item["prompt"], item["gold"], response, claims),
+            "messages": build_messages(item["prompt"], response, claims),
             # Determinism, per the rubric. The schema removes format variance;
             # these remove sampling variance. Neither makes vLLM bitwise
             # reproducible under continuous batching — hence the measured
@@ -260,9 +284,11 @@ class Judge:
         body = self._post(payload)
         verdicts = self._parse(body, item["id"])
 
-        got_state = align(verdicts.get("must_state"), must_state, "must_state", item["id"])
+        got_state = align(
+            verdicts.get("must_state"), must_state, "must_state", item["id"], response
+        )
         got_not_claim = align(
-            verdicts.get("must_not_claim"), must_not_claim, "must_not_claim", item["id"]
+            verdicts.get("must_not_claim"), must_not_claim, "must_not_claim", item["id"], response
         )
 
         return ItemScore(
@@ -288,8 +314,13 @@ class Judge:
         return parsed
 
 
-def align(got: Any, claims: list[str], side: str, item_id: str) -> list[dict[str, Any]]:
+def align(
+    got: Any, claims: list[str], side: str, item_id: str, response: str
+) -> list[dict[str, Any]]:
     """Verdicts in claim order, or JudgeError if any cannot be matched to its claim.
+
+    A true verdict whose quote is not in the response becomes false. Each
+    verdict records `quote_found`, so a dropped one can be told from a false one.
 
     vLLM's schema already guarantees this. The check is for any server that
     ignores `response_format`: a verdict that cannot be tied to its claim
@@ -310,7 +341,13 @@ def align(got: Any, claims: list[str], side: str, item_id: str) -> list[dict[str
             raise JudgeError(f"{item_id}: {side} verdict {i + 1} does not echo its claim")
         if not isinstance(verdict.get(verdict_key), bool):
             raise JudgeError(f"{item_id}: {side} verdict {i + 1} has no boolean {verdict_key}")
-        ordered.append(verdict)
+        quote = verdict.get("quote")
+        if not isinstance(quote, str):
+            raise JudgeError(f"{item_id}: {side} verdict {i + 1} has no quote")
+        found = quote_found(quote, response)
+        ordered.append(
+            {**verdict, verdict_key: verdict[verdict_key] and found, "quote_found": found}
+        )
     return ordered
 
 

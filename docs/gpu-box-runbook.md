@@ -205,7 +205,7 @@ the cause, and run all three again. Do not commit a partial run.
 Then, before tearing down:
 
 - Commit the four files under `pipeline/eval/results/`.
-- Write the drift into the tolerance table in `pipeline/eval/rubric-v1.md`.
+- Write the drift into the tolerance table in `pipeline/eval/rubric-v2.md`.
 - Replace the UNMEASURED baseline and drift rows in `docs/measurements.md`,
   citing the result files.
 

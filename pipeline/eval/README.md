@@ -67,8 +67,8 @@ Two layers of scoring, deliberately separate:
   only for tokens that cannot collide with something else in a correct
   answer. Bare numerals are banned here because `"5"` matches `"2015"`.
 - **Judge checks** (`judge.must_state`, `judge.must_not_claim`): natural-language
-  statements the rubric judge (S2-2) scores the response against, with `gold`
-  as the reference. This is where numbers, margins, and multi-part facts live.
+  statements the rubric judge (S2-2) looks for in the response. The judge is
+  not shown `gold`. This is where numbers, margins, and multi-part facts live.
 
 An item may have empty string checks (judge-only, e.g. `wc-028`) but must have
 at least one positive check of either kind.
@@ -112,7 +112,7 @@ python3 pipeline/eval/validate.py pipeline/eval/worldcup-v1.jsonl
 
 | File | What |
 |---|---|
-| `rubric-v1.md` | The scoring contract. Versioned, never edited in place: a change to the wording or the arithmetic makes old scores incomparable with new ones |
+| `rubric-v2.md` | The scoring contract. `rubric-v1.md` is the one loop runs 1 to 3 were gated under. Versioned, never edited in place: a change to the wording or the arithmetic makes old scores incomparable with new ones |
 | `judge.py` | Implements it. Standard library only, like everything in `pipeline/` |
 | `run.py` | Scores any served model against a set |
 | `drift.py` | Compares identical runs of the same model: the run-to-run noise floor |
@@ -120,7 +120,8 @@ python3 pipeline/eval/validate.py pipeline/eval/worldcup-v1.jsonl
 Two layers, both in [0, 1], averaged per item:
 
 - **string score**, computed in code with no model involved
-- **judge score**, from a model asked for a boolean per claim, never for a number
+- **judge score**, from a model asked for a quote and a boolean per claim, never for a number.
+  A true counts only if the quote is in the answer
 
 The judge is the **base model, pinned by name**, even when grading an adapter's
 output. vLLM serves both at once (`--enable-lora`), so the ruler stays fixed
@@ -194,6 +195,6 @@ twice is also refused. It also splits the items
 whose score moved by cause: `judge` if the response was byte-identical,
 `generation` if it changed. The two have different fixes.
 
-Record the drift in `rubric-v1.md`. Keep `--concurrency` at its default of 1
+Record the drift in `rubric-v2.md`. Keep `--concurrency` at its default of 1
 for this: concurrent requests share a vLLM batch and batching is itself a
 source of drift, so measuring with concurrency on measures both at once.

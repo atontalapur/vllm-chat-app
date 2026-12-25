@@ -238,7 +238,7 @@ def test_output_carries_the_provenance_a_comparison_needs(
 ) -> None:
     payload = run_cli(monkeypatch, tmp_path)
 
-    assert payload["rubric_version"] == "rubric-v1"
+    assert payload["rubric_version"] == "rubric-v2"
     assert payload["eval_set"]["sha256"] == runner.sha256_file(EVAL_SET)
     assert payload["workload"]["temperature"] == 0
     assert payload["workload"]["concurrency"] == 1

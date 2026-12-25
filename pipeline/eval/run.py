@@ -16,7 +16,7 @@ is scoring.
 
 **The judge is a separate, pinned model.** `--judge-model` defaults to the base
 model and should stay there even when `--model` is an adapter. See
-`rubric-v1.md`: a judge that follows the model under test is a ruler that
+`rubric-v2.md`: a judge that follows the model under test is a ruler that
 changes with the thing being measured.
 
 **Reproducibility beats speed here.** Both the answer and the judge call run at
