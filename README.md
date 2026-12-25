@@ -285,20 +285,33 @@ Run 3's adapter is the first one the gate passed, and `make promote` put it into
   runs. Each 95% interval includes zero, so no single run proves a drop.
 - Runs 2 and 3 were gated on the same 100 held-out prompts, which gave chance two openings.
 
-**These scores contain judge errors, found on 2026-12-24.** The judge is shown the reference
-answer and sometimes credits the model with facts from it. On `wc-028` the base model said it
-could not give the details, and the judge marked all three facts as stated. The recorded
-scores and decisions above are left as they were. An estimate with those verdicts removed, from
-a script plus a read of the target answers by a model:
+**These scores contain judge errors, found on 2026-12-24.** The judge was shown the reference
+answer and sometimes credited the model with facts from it. On `wc-028` the base model said it
+could not give the details, and the judge marked all three facts as stated. The scores and
+decisions above are left as they were recorded.
 
-| Corrected estimate | Run 1 | Run 2 | Run 3 |
+**Scored again on 2026-12-25 with the fixed judge.** The same saved answers, with no
+retraining. The judge no longer sees the reference and has to quote the answer
+([rubric-v2](pipeline/eval/rubric-v2.md)). The regression set is `general-v2`, which accepts
+"gravitational" as well as "gravity". Same judge model and vLLM image tag, on a rented RTX 3090.
+
+| | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|
-| Held-out, 95% interval | +0.164, +0.062 to +0.281 | +0.230, +0.145 to +0.318 | +0.152, +0.075 to +0.233 |
-| Target | -0.014 | -0.038 | -0.034 |
+| Held-out failures | 0.102 to 0.273 | 0.150 to 0.380 | 0.150 to 0.310 |
+| Difference, 95% interval | +0.172, +0.063 to +0.289 | +0.230, +0.148 to +0.315 | +0.160, +0.083 to +0.240 |
+| Better / worse items | 8 / 0 | 36 / 5 | 30 / 7 |
+| Regression (`general-v2`) | 0.000 | 0.000 | 0.000 |
+| Target (`worldcup-v1`), 95% interval | -0.014, -0.077 to +0.043 | -0.034, -0.096 to +0.019 | -0.024, -0.087 to +0.029 |
+| Gate would decide | promote | promote | promote |
 
-On these numbers all three runs would have passed, so the two rejections cannot be relied on.
-It covers only facts wrongly credited, not facts wrongly missed. The judge has to be fixed and
-the saved answers scored again.
+- The judge's errors caused both rejections. The registry still holds the original decisions,
+  and run 3's adapter is still the promoted one.
+- Run 2 beats run 3 by 0.070 on the held-out set, with a 95% interval of -0.005 to +0.148. That
+  is not enough to say it is better.
+- The target set still fell in all three runs, by less than the noise on 52 items.
+- The judge gave full marks to 204 of the 209 reference answers. The other five state a fact in
+  words it did not accept, such as "beat England by 71 runs" for "won by 71 runs". So it is
+  slightly strict, on both sides of each comparison.
 
 Not measured: the promoted adapter's effect on the thumbs-down rate. The box was destroyed
 after run 3, before the adapter had served any traffic.
