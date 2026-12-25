@@ -2,13 +2,14 @@
 
 No model is called. Every test either exercises the arithmetic directly or
 stubs the HTTP call, because what needs guarding here is the scoring contract
-in `rubric-v1.md`, not the ability to reach a server.
+in `rubric-v2.md`, not the ability to reach a server.
 
-Three properties matter more than the rest, and each has a test that fails
+Four properties matter more than the rest, and each has a test that fails
 loudly if the contract drifts:
 
 - a tripped trap is a hard zero, however much else the answer got right
-- `notes` never reaches the judge, because it holds the answer key
+- `gold` and `notes` never reach the judge, because they hold the answer key
+- a verdict counts only if its quote is in the answer
 - misaligned verdicts raise rather than score, because a verdict list that
   cannot be matched to its claims is not data
 """
@@ -31,6 +32,7 @@ from pipeline.eval.judge import (  # noqa: E402
     build_messages,
     compute_judge_score,
     normalise,
+    quote_found,
     schema_for,
     score_strings,
 )
@@ -156,8 +158,8 @@ def test_item_with_no_checks_raises_rather_than_scoring_zero() -> None:
 
 def test_item_score_records_the_rubric_version() -> None:
     """A score without its rubric version cannot be compared to anything."""
-    assert ItemScore(item_id="x", string_score=1.0, judge_score=None).rubric_version == "rubric-v1"
-    assert RUBRIC_VERSION == "rubric-v1"
+    assert ItemScore(item_id="x", string_score=1.0, judge_score=None).rubric_version == "rubric-v2"
+    assert RUBRIC_VERSION == "rubric-v2"
 
 
 # --- the prompt --------------------------------------------------------------
@@ -174,22 +176,32 @@ def test_notes_never_reach_the_judge(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "Base model answered" not in blob
 
 
-def test_prompt_carries_question_gold_and_candidate() -> None:
+def test_the_reference_answer_never_reaches_the_judge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rubric-v1 bug: shown gold, the judge credited answers with it."""
+    sent = stub_judge(monkeypatch, all_good())
+
+    judge().score_item(ITEM, "India beat Sri Lanka by 6 wickets.")
+
+    blob = json.dumps(sent[0])
+    assert "Wankhede" not in blob
+    assert "REFERENCE" not in blob
+
+
+def test_prompt_carries_question_candidate_and_claims() -> None:
     messages = build_messages(
-        "Q?", "GOLD ANSWER", "CANDIDATE ANSWER", {"must_state": ["claim one"], "must_not_claim": []}
+        "Q?", "THE ANSWER", {"must_state": ["claim one"], "must_not_claim": []}
     )
     user = messages[1]["content"]
 
     assert "Q?" in user
-    assert "GOLD ANSWER" in user
-    assert "CANDIDATE ANSWER" in user
+    assert "THE ANSWER" in user
     assert "claim one" in user
     assert messages[0]["role"] == "system"
 
 
 def test_claims_are_numbered_so_verdicts_can_be_aligned() -> None:
     claims = {"must_state": ["alpha", "beta"], "must_not_claim": []}
-    messages = build_messages("Q", "G", "C", claims)
+    messages = build_messages("Q", "C", claims)
 
     assert "1. alpha" in messages[1]["content"]
     assert "2. beta" in messages[1]["content"]
@@ -237,7 +249,7 @@ def test_schema_keys_each_verdict_to_its_claim(monkeypatch: pytest.MonkeyPatch) 
     assert state["required"] == ["1", "2"]
     assert state["additionalProperties"] is False
     assert state["properties"]["2"]["properties"]["claim"]["const"] == "b"
-    assert state["properties"]["1"]["required"] == ["claim", "reason", "stated"]
+    assert state["properties"]["1"]["required"] == ["claim", "quote", "stated"]
     assert schema["must_not_claim"]["required"] == ["1"]
     assert schema["must_not_claim"]["properties"]["1"]["properties"]["claim"]["const"] == "c"
 
@@ -264,13 +276,78 @@ def test_an_empty_claim_side_requires_nothing(monkeypatch: pytest.MonkeyPatch) -
 
 def test_verdicts_are_returned_in_claim_order_whatever_the_key_order() -> None:
     got = {
-        "2": {"claim": "b", "reason": "r", "stated": False},
-        "1": {"claim": "a", "reason": "r", "stated": True},
+        "2": {"claim": "b", "quote": "", "stated": False},
+        "1": {"claim": "a", "quote": "yes", "stated": True},
     }
 
-    ordered = align(got, ["a", "b"], "must_state", "wc-x")
+    ordered = align(got, ["a", "b"], "must_state", "wc-x", "yes")
 
     assert [v["claim"] for v in ordered] == ["a", "b"]
+
+
+def test_a_claim_quoted_from_nowhere_is_not_stated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real rubric-v1 failure: this answer was credited with Ireland's win."""
+    item = {
+        **ITEM,
+        "must_include": [],
+        "judge": {"must_state": ["Ireland won by 3 wickets"], "must_not_claim": []},
+    }
+    stub_judge(
+        monkeypatch, verdicts(["Ireland won by 3 wickets"], [], quote="Ireland won by 3 wickets")
+    )
+
+    result = judge().score_item(item, "Sri Lanka beat Pakistan by 81 runs.")
+
+    assert result.score == 0.0
+    assert result.must_state[0]["stated"] is False
+    assert result.must_state[0]["quote_found"] is False
+
+
+def test_a_trap_quoted_from_nowhere_is_not_tripped(monkeypatch: pytest.MonkeyPatch) -> None:
+    claims = ITEM["judge"]
+    reply = verdicts(claims["must_state"], claims["must_not_claim"], claimed=[True])
+    reply["must_not_claim"]["1"]["quote"] = "by 6 runs"
+    stub_judge(monkeypatch, reply)
+
+    result = judge().score_item(ITEM, "India beat Sri Lanka by 6 wickets.")
+
+    assert not result.tripped_trap
+    assert result.score == 1.0
+
+
+@pytest.mark.parametrize(
+    ("quote", "found"),
+    [
+        ("won by  6 WICKETS.", True),
+        ("Dhoni\u2019s six", True),
+        ('"won by 6 wickets"', True),
+        ("won by 5 wickets", False),
+        ("won by 6 wicket", False),
+        ("wickets 6", False),
+        ("", False),
+        (" . ", False),
+    ],
+)
+def test_quote_matching_forgives_formatting_and_nothing_else(quote: str, found: bool) -> None:
+    assert quote_found(quote, "India **won** by 6\nwickets with Dhoni's six.") is found
+
+
+def test_quote_matching_reads_through_maths_markup() -> None:
+    """From the saved answers: both were right and the first matcher refused them."""
+    assert quote_found('"91 = 7 × 13"', r"We find that \(91 = 7 \times 13\).")
+    assert quote_found(
+        r"144 is 12, because 12 \times 12 = 144.", r"144 is 12, because \(12 \times 12 = 144\)."
+    )
+    assert not quote_found("91 = 7 × 11", r"We find that \(91 = 7 \times 13\).")
+
+
+def test_a_verdict_without_a_quote_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    reply = all_good()
+    del reply["must_state"]["1"]["quote"]
+    stub_judge(monkeypatch, reply)
+
+    with pytest.raises(JudgeError, match="has no quote"):
+        judge().score_item(ITEM, "India beat Sri Lanka by 6 wickets.")
 
 
 def test_no_call_is_made_for_a_string_only_item(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -324,8 +401,8 @@ def test_array_shaped_verdicts_are_rejected(monkeypatch: pytest.MonkeyPatch) -> 
     stub_judge(
         monkeypatch,
         {
-            "must_state": [{"reason": "r", "stated": True}],
-            "must_not_claim": [{"reason": "r", "claimed": False}],
+            "must_state": [{"quote": "r", "stated": True}],
+            "must_not_claim": [{"quote": "r", "claimed": False}],
         },
     )
 

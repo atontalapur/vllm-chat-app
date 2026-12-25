@@ -3,7 +3,7 @@
     python3 pipeline/eval/drift.py pipeline/eval/results/base-v1-{a,b,c}.json
 
 Identical runs should give the same set score. They do not quite, because
-vLLM's numerics depend on batching (see `rubric-v1.md`). The spread between
+vLLM's numerics depend on batching (see `rubric-v2.md`). The spread between
 them is the noise floor: a promotion bar set below it promotes adapters at
 random. This prints that spread and says where it came from.
 

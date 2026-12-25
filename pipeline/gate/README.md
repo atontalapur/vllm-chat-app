@@ -86,3 +86,16 @@ because the model got them wrong.
 ## Not yet measured
 
 A real candidate against the real base model on the GPU box.
+
+## Scoring saved answers again
+
+When the judge changes, old decisions can be checked without training or loading an adapter:
+
+```bash
+python3 pipeline/gate/rescore.py data/gpu-run-20261223/gate/<adapter> \
+  --heldout data/gpu-run-20261223/holdout/failures-v1.jsonl \
+  --judge-model Qwen/Qwen2.5-7B-Instruct --out data/rescored-v2/<adapter>
+```
+
+It judges the saved answers with the current rubric and applies the same rule. It does not
+change its input or the registry, and an interrupted run can be repeated to continue.
