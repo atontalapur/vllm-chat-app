@@ -21,7 +21,7 @@ now: the promoted adapter, or the base model. Both are scored on three sets by
 | Set | File | The candidate must |
 |---|---|---|
 | Held-out failures | `data/holdout/failures-v1.jsonl` | Improve, with the 95% interval on the difference wholly above zero |
-| Regression | `pipeline/eval/general-v1.jsonl` | Not drop by more than `GATE_REGRESSION_TOLERANCE` |
+| Regression | `pipeline/eval/general-v2.jsonl` | Not drop by more than `GATE_REGRESSION_TOLERANCE` |
 | Target | `pipeline/eval/worldcup-v1.jsonl` | Not drop by more than the same tolerance |
 
 All three must hold. A candidate that fixes the failures and breaks the regression set is
@@ -51,7 +51,7 @@ The gate does not promote. `make promote` acts on the decision.
 | `GATE_REGRESSION_TOLERANCE` | 0.05 | One item is 0.033 of the regression set. Reasoning in `decide.py` |
 | `GATE_CONFIDENCE` | 0.95 | Level of the held-out interval |
 | `GATE_MIN_HELDOUT_ITEMS` | 5 | Fewer is a rejection |
-| `GATE_REGRESSION_SET` | `pipeline/eval/general-v1.jsonl` | |
+| `GATE_REGRESSION_SET` | `pipeline/eval/general-v2.jsonl` | |
 | `GATE_TARGET_SET` | `pipeline/eval/worldcup-v1.jsonl` | Empty skips the target check |
 | `GATE_ADAPTER` | newest ungated | Gate a named adapter |
 | `GATE_CANDIDATE_MODEL` | unset | Rehearsal only, see below |
@@ -98,4 +98,5 @@ python3 pipeline/gate/rescore.py data/gpu-run-20261223/gate/<adapter> \
 ```
 
 It judges the saved answers with the current rubric and applies the same rule. It does not
-change its input or the registry, and an interrupted run can be repeated to continue.
+change its input or the registry, and an interrupted run can be repeated to continue. A set
+may be a newer version with different checks, as long as it asks the same questions.

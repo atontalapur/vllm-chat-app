@@ -88,9 +88,11 @@ def rescore(
     saved: dict[str, Any], eval_set: Path, judge: Any, cache: Cache, workers: int = 1
 ) -> dict[str, Any]:
     """One saved result file with its answers judged again."""
-    if sha256_file(eval_set) != saved["eval_set"]["sha256"]:
-        raise RescoreError(f"{eval_set} is not the set these answers were scored on")
+    # A later version of the set may check an answer differently. It has to ask
+    # the same questions, or the saved answers are answers to something else.
     items = {item["id"]: item for item in load_set(eval_set)}
+    if {i["id"]: i["prompt"] for i in saved["items"]} != {k: i["prompt"] for k, i in items.items()}:
+        raise RescoreError(f"{eval_set} does not ask the questions these answers are for")
 
     def one(old: dict[str, Any]) -> dict[str, Any]:
         if old["response"] is None:
@@ -109,7 +111,9 @@ def rescore(
         **saved,
         "rubric_version": RUBRIC_VERSION,
         "judge_model": cache.judge_model,
+        "eval_set": {"path": str(eval_set), "sha256": sha256_file(eval_set), "items": len(items)},
         "rescored_from": {
+            "eval_set": saved["eval_set"],
             "rubric_version": saved["rubric_version"],
             "judge_model": saved["judge_model"],
             "set_score": saved["summary"]["set_score"],
@@ -129,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("gate_dir", type=Path, help="a saved gate/<adapter> directory")
     parser.add_argument("--heldout", type=Path, required=True)
-    parser.add_argument("--regression", type=Path, default=Path("pipeline/eval/general-v1.jsonl"))
+    parser.add_argument("--regression", type=Path, default=Path("pipeline/eval/general-v2.jsonl"))
     parser.add_argument("--target", type=Path, default=Path("pipeline/eval/worldcup-v1.jsonl"))
     parser.add_argument("--base-url", default="http://vllm:8000/v1")
     parser.add_argument("--judge-model", required=True)

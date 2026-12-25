@@ -34,6 +34,7 @@ jobs:
         run: |
           python3 pipeline/eval/validate.py pipeline/eval/worldcup-v1.jsonl
           python3 pipeline/eval/validate.py pipeline/eval/general-v1.jsonl
+          python3 pipeline/eval/validate.py pipeline/eval/general-v2.jsonl
 
       # The bank supplies training targets, so a malformed fact or a prompt
       # that copies the eval set has to fail here, not after a fine-tune.

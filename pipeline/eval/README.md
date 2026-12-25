@@ -18,18 +18,23 @@ for one example: a confident "5 wickets" in the 2011 final).
 | File | What |
 |---|---|
 | `worldcup-v1.jsonl` | 52 items, one JSON object per line. Versioned in the filename; never edit in place once a baseline has been recorded against it. Make a `v2`. |
-| `general-v1.jsonl` | 30 general-knowledge items (geography, science, arithmetic, history, computing). The regression set: nothing in the prompt bank targets it, so a fine-tune should leave its score alone. The gate rejects a candidate that drops it by more than `GATE_REGRESSION_TOLERANCE`. Same schema and the same never-edit rule. |
+| `general-v2.jsonl` | 30 general-knowledge items (geography, science, arithmetic, history, computing). The regression set: nothing in the prompt bank targets it, so a fine-tune should leave its score alone. The gate rejects a candidate that drops it by more than `GATE_REGRESSION_TOLERANCE`. Same schema and the same never-edit rule. |
+| `general-v1.jsonl` | The regression set loop runs 1 to 3 were gated on. Kept so their scores can be checked. |
 | `validate.py` | Schema and self-consistency checks. Runs in CI. |
 
 ## The regression set
 
-`general-v1.jsonl` exists to catch a fine-tune that fixes cricket and breaks everything
+`general-v2.jsonl` exists to catch a fine-tune that fixes cricket and breaks everything
 else. Each item uses one kind of check, to keep the score steady between runs:
 
 - 22 items are answered by a distinctive word (`Canberra`, `Jupiter`, `queue`) and are
   checked as strings, with no judge call.
 - 8 items have a numeric or short-token answer (`100 degrees`, `Au`) that a substring check
   would pass by accident. Those are judged.
+
+v2 differs from v1 in one check. `gen-013` asks what force keeps the planets in orbit and v1
+only accepted `gravity`, so "the gravitational force" scored zero in loop runs 2 and 3. v2
+looks for `gravit`.
 
 Scored once on a laptop with `llama3.1` as both model and judge, as a check that the items
 work: 29 of 30, the miss being a real error (it called 91 prime).

@@ -448,3 +448,17 @@ def test_scores_a_real_item_from_the_committed_set(monkeypatch: pytest.MonkeyPat
     # fully-stated gold answer must score a clean 1.0.
     assert result.score == 1.0
     assert not result.tripped_trap
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ("Gravity keeps the planets in orbit.", 1.0),
+        ("The gravitational force between the Sun and the planets.", 1.0),
+        ("Magnetism keeps the planets in orbit.", 0.0),
+    ],
+)
+def test_the_regression_set_accepts_gravitational(answer: str, expected: float) -> None:
+    lines = Path("pipeline/eval/general-v2.jsonl").read_text().splitlines()
+    item = next(i for i in map(json.loads, lines) if i["id"] == "gen-013")
+    assert score_strings(item, answer) == expected

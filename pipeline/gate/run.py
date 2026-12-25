@@ -8,7 +8,7 @@ when nothing has been promoted. Both are scored on three sets by the same
 runner (pipeline/eval/run.py), with the base model as judge for both:
 
     held-out     data/holdout/failures-v1.jsonl   failures it never trained on
-    regression   pipeline/eval/general-v1.jsonl   what it must not break
+    regression   pipeline/eval/general-v2.jsonl   what it must not break
     target       pipeline/eval/worldcup-v1.jsonl  the domain, same tolerance
 
 The rule is in decide.py. One row goes into `gate_decisions` with the three
@@ -81,7 +81,7 @@ class Settings:
             base_url=base_url.rstrip("/"),
             base_model=base_model,
             regression_set=Path(
-                env.get("GATE_REGRESSION_SET", "").strip() or "pipeline/eval/general-v1.jsonl"
+                env.get("GATE_REGRESSION_SET", "").strip() or "pipeline/eval/general-v2.jsonl"
             ),
             target_set=Path(target) if target else None,
             stand_in=env.get("GATE_CANDIDATE_MODEL", "").strip() or None,
