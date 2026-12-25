@@ -35,7 +35,8 @@ Other requirements:
   re-download — more expensive in billed minutes than the on-demand premium.
 - **Check network speed.** A slow community host turns a 10-minute cold start into 40
   minutes of billed time, which outweighs any GPU-hour saving.
-- **NVIDIA Container Toolkit** installed. Most "GPU + Docker" images ship it. Verify:
+- **NVIDIA Container Toolkit** installed. Not every "GPU + Docker" image has it, and
+  `daemon.json` can list the `nvidia` runtime without it. Verify:
 
 ```bash
 docker run --rm --gpus all nvidia/cuda:12.9.0-base-ubuntu24.04 nvidia-smi
@@ -47,6 +48,9 @@ it — nothing else will succeed until it does.
 Check the driver's CUDA version in that output. `VLLM_IMAGE_TAG` defaults to
 `v0.28.0-cu129` (CUDA 12.9); if the driver is r580+ you may use the bare `v0.28.0` tag
 (CUDA 13.0) instead.
+
+Then turn off Ubuntu's automatic updates, which can replace the driver during a run. The
+commands are in [commands.md](commands.md), section 2.
 
 ## 2. Start
 
@@ -210,6 +214,9 @@ Then, before tearing down:
   citing the result files.
 
 ## 7. Tear down
+
+For a long unattended run on Vast, `scripts/run-then-stop.sh make loop` stops the box when the
+run ends ([commands.md](commands.md), section 7). Otherwise:
 
 ```bash
 docker compose down          # stops containers, keeps cached weights
