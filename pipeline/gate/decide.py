@@ -8,20 +8,24 @@ A candidate adapter is promoted only if both hold:
     mean moves by chance.
 
 (b) **It breaks nothing else.** On the general regression set its score has
-    not dropped by more than `GATE_REGRESSION_TOLERANCE`. The same tolerance
-    applies to the target set (`worldcup-v2`) when one is scored.
+    not dropped by more than `GATE_REGRESSION_TOLERANCE`. The target set
+    (`worldcup-v2`), when one is scored, has its own `GATE_TARGET_TOLERANCE`.
 
 (a) asks for evidence of improvement and (b) only for the absence of a clear
 drop, on purpose. The adapter was trained to change (a), so it has to show
 it did. Nothing was done to (b), so the default is that it is unchanged, and
 the tolerance is there to absorb the judge's own noise.
 
-**Why 0.05.** One item is 0.033 of the 30-item regression set and 0.019 of
-the 52-item target set it was chosen for (`worldcup-v1`). A tolerance below
-one item would reject a candidate for a single flipped judgement. 0.05 allows
-one item on the small set and two on that target set, and no more. On the 155
-items of `worldcup-v2` one item is 0.006, so 0.05 allows seven. That limit is
-to be reviewed before run 4.
+**Why 0.05 for regression.** One item is 0.033 of the 30-item set. A tolerance
+below one item would reject a candidate for a single flipped judgement. 0.05
+allows one item and no more.
+
+**Why 0.03 for the target.** One item is 0.006 of the 155-item set, so 0.03
+allows four. Per-item changes in runs 1 to 3 had a standard deviation of 0.215
+on `worldcup-v1`. If that holds here, 0.03 rejects a harmless candidate about 4%
+of the time and catches a true drop of 0.05 about 88% of the time. At 0.05 those
+are under 1% and 50%. Set on 2026-12-25, before run 4 and before any adapter was
+scored on the set. Runs 1 to 3 were gated at 0.05 on `worldcup-v1`.
 
 **Too few held-out items is a rejection**, not a pass. Below
 `GATE_MIN_HELDOUT_ITEMS` the interval is too wide to mean anything.
@@ -47,6 +51,7 @@ class ConfigError(ValueError):
 class GateConfig:
     confidence: float = 0.95
     regression_tolerance: float = 0.05
+    target_tolerance: float = 0.03
     min_heldout_items: int = 5
     resamples: int = 10_000
     seed: int = 0
@@ -65,6 +70,7 @@ class GateConfig:
         config = cls(
             confidence=read("GATE_CONFIDENCE", float, cls.confidence),
             regression_tolerance=read("GATE_REGRESSION_TOLERANCE", float, cls.regression_tolerance),
+            target_tolerance=read("GATE_TARGET_TOLERANCE", float, cls.target_tolerance),
             min_heldout_items=read("GATE_MIN_HELDOUT_ITEMS", int, cls.min_heldout_items),
             resamples=read("GATE_BOOTSTRAP_RESAMPLES", int, cls.resamples),
             seed=read("GATE_SEED", int, cls.seed),
@@ -73,6 +79,8 @@ class GateConfig:
             raise ConfigError("GATE_CONFIDENCE must be at least 0.5 and below 1")
         if not 0 <= config.regression_tolerance < 1:
             raise ConfigError("GATE_REGRESSION_TOLERANCE must be at least 0 and below 1")
+        if not 0 <= config.target_tolerance < 1:
+            raise ConfigError("GATE_TARGET_TOLERANCE must be at least 0 and below 1")
         if config.min_heldout_items < 1:
             raise ConfigError("GATE_MIN_HELDOUT_ITEMS must be at least 1")
         if config.resamples < 100:
@@ -114,16 +122,16 @@ def decide(
             "interval does not exclude zero"
         )
 
-    for name, comparison in (("regression", regression), ("target", target)):
+    for name, comparison, tolerance in (
+        ("regression", regression, config.regression_tolerance),
+        ("target", target, config.target_tolerance),
+    ):
         if comparison is None:
             continue
-        held = comparison["difference"] >= -config.regression_tolerance
+        held = comparison["difference"] >= -tolerance
         checks[f"{name}_within_tolerance"] = held
         if not held:
-            failures.append(
-                f"{name} set dropped by more than {config.regression_tolerance}: "
-                f"{_change(comparison)}"
-            )
+            failures.append(f"{name} set dropped by more than {tolerance}: {_change(comparison)}")
 
     if failures:
         return Decision(REJECT, "; ".join(failures), checks)
