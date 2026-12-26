@@ -9,7 +9,7 @@ runner (pipeline/eval/run.py), with the base model as judge for both:
 
     held-out     data/holdout/failures-v1.jsonl   failures it never trained on
     regression   pipeline/eval/general-v2.jsonl   what it must not break
-    target       pipeline/eval/worldcup-v1.jsonl  the domain, same tolerance
+    target       pipeline/eval/worldcup-v2.jsonl  the domain, same tolerance
 
 The rule is in decide.py. One row goes into `gate_decisions` with the three
 comparisons and the reason, and the same goes to
@@ -76,7 +76,7 @@ class Settings:
         base_url = env.get("JUDGE_URL", "").strip()
         if not base_model or not base_url:
             raise rule.ConfigError("JUDGE_URL and JUDGE_MODEL must be set")
-        target = env.get("GATE_TARGET_SET", "pipeline/eval/worldcup-v1.jsonl").strip()
+        target = env.get("GATE_TARGET_SET", "pipeline/eval/worldcup-v2.jsonl").strip()
         return cls(
             base_url=base_url.rstrip("/"),
             base_model=base_model,
