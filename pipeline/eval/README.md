@@ -18,6 +18,7 @@ for one example: a confident "5 wickets" in the 2011 final).
 | File | What |
 |---|---|
 | `worldcup-v1.jsonl` | 52 items, one JSON object per line. Versioned in the filename; never edit in place once a baseline has been recorded against it. Make a `v2`. |
+| `worldcup-v2.jsonl` | **Not used by anything yet.** v1's 52 items plus 103 well-known cricket facts, so that a model getting worse has something to lose. Drafted by a model, then fact-checked by a model on 2026-12-25 at the owner's request. No person has checked each item. |
 | `general-v2.jsonl` | 30 general-knowledge items (geography, science, arithmetic, history, computing). The regression set: nothing in the prompt bank targets it, so a fine-tune should leave its score alone. The gate rejects a candidate that drops it by more than `GATE_REGRESSION_TOLERANCE`. Same schema and the same never-edit rule. |
 | `general-v1.jsonl` | The regression set loop runs 1 to 3 were gated on. Kept so their scores can be checked. |
 | `validate.py` | Schema and self-consistency checks. Runs in CI. |
