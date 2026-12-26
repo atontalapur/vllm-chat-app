@@ -22,7 +22,7 @@ JOB := $(COMPOSE) run --rm --no-deps --user "$$(id -u):$$(id -g)" \
 	-e API_URL=http://api:8080 -v "$(CURDIR):/repo" -w /repo --entrypoint python3 api
 
 BANK ?= pipeline/bank/worldcup-bank-v2.jsonl
-EVAL_SET ?= pipeline/eval/worldcup-v1.jsonl
+EVAL_SET ?= pipeline/eval/worldcup-v2.jsonl
 # Send only the first N bank prompts. Empty sends all of them.
 CAPTURE_LIMIT ?=
 

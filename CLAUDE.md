@@ -54,9 +54,8 @@ Find the cause, offer options with a recommendation, and wait for a choice befor
 - Scores from the laptop's compressed judge are provisional. Confirm them with the real judge on
   a GPU before acting on them.
 - Leave recorded results as they were. Put a correction next to them.
-- Before run 4: build a larger target set of facts that are never trained on, have the owner
-  check it by hand, then set the target limit. Do not pick its questions by how the base model
-  scores on them.
+- The target set is `worldcup-v2`, facts that are never trained on. The owner had a model check
+  it. Set its limit before run 4. Never pick its questions by how a model scores on them.
 
 ## Writing
 

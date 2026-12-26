@@ -9,7 +9,7 @@ A candidate adapter is promoted only if both hold:
 
 (b) **It breaks nothing else.** On the general regression set its score has
     not dropped by more than `GATE_REGRESSION_TOLERANCE`. The same tolerance
-    applies to the target set (`worldcup-v1`) when one is scored.
+    applies to the target set (`worldcup-v2`) when one is scored.
 
 (a) asks for evidence of improvement and (b) only for the absence of a clear
 drop, on purpose. The adapter was trained to change (a), so it has to show
@@ -17,9 +17,11 @@ it did. Nothing was done to (b), so the default is that it is unchanged, and
 the tolerance is there to absorb the judge's own noise.
 
 **Why 0.05.** One item is 0.033 of the 30-item regression set and 0.019 of
-the 52-item target set. A tolerance below one item would reject a candidate
-for a single flipped judgement. 0.05 allows one item on the small set and two
-on the large one, and no more.
+the 52-item target set it was chosen for (`worldcup-v1`). A tolerance below
+one item would reject a candidate for a single flipped judgement. 0.05 allows
+one item on the small set and two on that target set, and no more. On the 155
+items of `worldcup-v2` one item is 0.006, so 0.05 allows seven. That limit is
+to be reviewed before run 4.
 
 **Too few held-out items is a rejection**, not a pass. Below
 `GATE_MIN_HELDOUT_ITEMS` the interval is too wide to mean anything.

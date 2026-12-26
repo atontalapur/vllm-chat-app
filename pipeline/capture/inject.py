@@ -178,7 +178,7 @@ def summarise(outcomes: list[Outcome]) -> dict[str, int]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--bank", type=Path, default=Path("pipeline/bank/worldcup-bank-v2.jsonl"))
-    parser.add_argument("--eval-set", type=Path, default=Path("pipeline/eval/worldcup-v1.jsonl"))
+    parser.add_argument("--eval-set", type=Path, default=Path("pipeline/eval/worldcup-v2.jsonl"))
     parser.add_argument("--api-url", default=os.environ.get("API_URL", "http://api:8080"))
     parser.add_argument("--api-key", default=os.environ.get("API_KEY", ""))
     parser.add_argument(
