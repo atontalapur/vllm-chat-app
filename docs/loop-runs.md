@@ -146,3 +146,31 @@ about 23.7 hours, or about $5.40 at $0.228/hr before storage and bandwidth. Abou
 was idle time. `scripts/run-then-stop.sh` was written because of this.
 
 The setup steps for the first two problems are in [commands.md](commands.md), section 2.
+
+## Before run 4
+
+The target set is now `worldcup-v2`, with its own limit of 0.03. The limit was set on 2026-12-25,
+before any adapter was scored on the set.
+
+The base model on `worldcup-v2`, answered and judged by the laptop's compressed
+`qwen2.5:7b-instruct` with rubric-v2. **Provisional:** run 4's gate scores it with the real model.
+
+| Items | Score | Full marks |
+|---|---|---|
+| 52 from `worldcup-v1` | 0.062 | 1 |
+| 103 new | 0.553 | 57 |
+| All 155 | 0.389 | 58 |
+
+How the limit was chosen, assuming single answers move as much as they did on `worldcup-v1` in
+runs 1 to 3 (standard deviation 0.215):
+
+| Limit | Rejects a harmless adapter | Catches a true 0.05 drop |
+|---|---|---|
+| 0.05 | under 1% | 50% |
+| **0.03** | 4% | 88% |
+| 0.02 | 12% | 96% |
+
+- An adapter whose true drop is 0.03 passes about half the time. Runs 1 to 3 fell 0.014 to 0.034
+  on `worldcup-v1`.
+- The assumption is untested. The base model gets far more of the new items right, so answers may
+  move by a different amount.
