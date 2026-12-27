@@ -26,6 +26,7 @@ import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -135,6 +136,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--heldout", type=Path, required=True)
     parser.add_argument("--regression", type=Path, default=Path("pipeline/eval/general-v2.jsonl"))
     parser.add_argument("--target", type=Path, default=Path("pipeline/eval/worldcup-v1.jsonl"))
+    parser.add_argument(
+        "--target-tolerance",
+        type=float,
+        default=0.05,
+        help="default: the limit runs 1 to 3 were gated on, not the gate's current one",
+    )
     parser.add_argument("--base-url", default="http://vllm:8000/v1")
     parser.add_argument("--judge-model", required=True)
     parser.add_argument("--timeout-s", type=float, default=600.0)
@@ -150,7 +157,9 @@ def main(argv: list[str] | None = None) -> int:
     judge = Judge(base_url=args.base_url, judge_model=args.judge_model, timeout_s=args.timeout_s)
     sets = {"heldout": args.heldout, "regression": args.regression, "target": args.target}
     try:
-        config = rule.GateConfig.from_env(os.environ)
+        config = replace(
+            rule.GateConfig.from_env(os.environ), target_tolerance=args.target_tolerance
+        )
         args.out.mkdir(parents=True, exist_ok=True)
         comparisons: dict[str, dict[str, Any]] = {}
         for name, path in sets.items():

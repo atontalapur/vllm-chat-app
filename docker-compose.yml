@@ -237,6 +237,7 @@ services:
       # Stage 4, the gate. See pipeline/gate/decide.py for the rule and for
       # why the tolerance is what it is. An empty GATE_TARGET_SET skips it.
       GATE_REGRESSION_TOLERANCE: "${GATE_REGRESSION_TOLERANCE-0.05}"
+      GATE_TARGET_TOLERANCE: "${GATE_TARGET_TOLERANCE-0.03}"
       GATE_CONFIDENCE: "${GATE_CONFIDENCE-0.95}"
       GATE_MIN_HELDOUT_ITEMS: "${GATE_MIN_HELDOUT_ITEMS-5}"
       GATE_REGRESSION_SET: "${GATE_REGRESSION_SET-pipeline/eval/general-v2.jsonl}"

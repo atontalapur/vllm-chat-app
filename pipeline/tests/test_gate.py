@@ -118,6 +118,16 @@ def test_a_drop_on_the_target_set_is_rejected():
     assert decision.checks["target_within_tolerance"] is False
 
 
+def test_the_target_set_has_its_own_tolerance():
+    # Down 0.04: inside the regression limit, outside the target one.
+    down = comparison([1.0] * 21 + [0.0] * 4, [1.0] * 22 + [0.0] * 3)
+    assert down["difference"] == pytest.approx(-0.04)
+    assert rule.decide(BETTER, down, SAME, CONFIG).decision == rule.PROMOTE
+    decision = rule.decide(BETTER, SAME, down, CONFIG)
+    assert decision.decision == rule.REJECT
+    assert "target set dropped by more than 0.03" in decision.reason
+
+
 def test_the_target_set_is_optional():
     decision = rule.decide(BETTER, SAME, None, CONFIG)
     assert decision.decision == rule.PROMOTE
@@ -164,6 +174,7 @@ def test_settings_default_and_are_read_from_the_environment():
         ("GATE_CONFIDENCE", "1"),
         ("GATE_CONFIDENCE", "high"),
         ("GATE_REGRESSION_TOLERANCE", "-0.1"),
+        ("GATE_TARGET_TOLERANCE", "1"),
         ("GATE_MIN_HELDOUT_ITEMS", "0"),
         ("GATE_BOOTSTRAP_RESAMPLES", "10"),
     ],

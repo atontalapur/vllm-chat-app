@@ -9,7 +9,7 @@ runner (pipeline/eval/run.py), with the base model as judge for both:
 
     held-out     data/holdout/failures-v1.jsonl   failures it never trained on
     regression   pipeline/eval/general-v2.jsonl   what it must not break
-    target       pipeline/eval/worldcup-v2.jsonl  the domain, same tolerance
+    target       pipeline/eval/worldcup-v2.jsonl  the domain, own tolerance
 
 The rule is in decide.py. One row goes into `gate_decisions` with the three
 comparisons and the reason, and the same goes to
