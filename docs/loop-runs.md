@@ -155,6 +155,10 @@ before any adapter was scored on the set.
 The base model on `worldcup-v2`, answered and judged by the laptop's compressed
 `qwen2.5:7b-instruct` with rubric-v2. **Provisional:** run 4's gate scores it with the real model.
 
+Corrected on 2026-12-27: that was not true when it was written. Once run 3's registry is
+restored, the gate compares with run 3's adapter, not the base model. The gate now scores the
+base model on this set as well.
+
 | Items | Score | Full marks |
 |---|---|---|
 | 52 from `worldcup-v1` | 0.062 | 1 |
@@ -174,3 +178,44 @@ runs 1 to 3 (standard deviation 0.215):
   on `worldcup-v1`.
 - The assumption is untested. The base model gets far more of the new items right, so answers may
   move by a different amount.
+
+### Run 4
+
+Set on 2026-12-27, before the run.
+
+| | Run 3 | Run 4 |
+|---|---|---|
+| Bank | `worldcup-bank-v2`, 3 phrasings per fact | `worldcup-bank-v3`, 5 per fact and 60 new facts |
+| `TRAIN_EPOCHS`, `TRAIN_LEARNING_RATE` | 6, 1e-4 | same |
+| LoRA, batch size, seed | 16 / 32 / 0.05, 4, 42 | same |
+| Compared with | base model | run 3's adapter |
+| Regression, target tolerance | 0.05, 0.05 (`worldcup-v1`) | 0.05, 0.03 (`worldcup-v2`) |
+| Target against the base model | not checked | at most 0.05 below |
+
+Only the data changes. Per phrasing, though, the model sees each fact more often, because a fact
+has more phrasings and the epochs stay the same.
+
+**What to look at.** The 100 old held-out prompts show what more phrasings per fact do. The new
+held-out prompts show how well new facts are learned. The gate scores them together, so report
+them apart as well.
+
+**Before `make loop`:** copy run 3's `datasets/`, `holdout/` and `adapters/` from
+`data/gpu-run-20261223/` into `data/`, and restore `run3/traces-dump-final.sql.gz` as in
+[Restoring run 1's registry](#restoring-run-1s-registry). Then:
+
+```bash
+TRAIN_EPOCHS=6 TRAIN_LEARNING_RATE=1e-4 MAX_HOURS=8 scripts/run-then-stop.sh make loop
+```
+
+**Expected time**, scaled from runs 2 and 3, if the served adapter fails every new prompt:
+
+| Step | |
+|---|---|
+| Capture, 1,085 prompts | 1 h 30 min |
+| Curation, up to 614 corrections | 45 min |
+| Training, up to 772 examples, and restarting the server | 25 min |
+| Gate, up to 255 held-out items | 1 h 15 min |
+| **`make loop`** | **about 4 h** |
+
+Setting up the box, copying the results and destroying it add about 1.5 h. At $0.25/hr that is
+about $1.40 before storage and bandwidth.

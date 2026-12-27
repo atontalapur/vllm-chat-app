@@ -128,6 +128,22 @@ def test_the_target_set_has_its_own_tolerance():
     assert "target set dropped by more than 0.03" in decision.reason
 
 
+def test_drops_that_add_up_against_the_base_model_are_rejected():
+    # Level with the served adapter, which had itself lost ground: down 0.08 on the base.
+    drifted = comparison([1.0] * 20 + [0.0] * 5, [1.0] * 22 + [0.0] * 3)
+    decision = rule.decide(BETTER, SAME, SAME, CONFIG, drifted)
+    assert decision.decision == rule.REJECT
+    assert decision.checks["base_target_within_tolerance"] is False
+    assert "target set against the base model dropped by more than 0.05" in decision.reason
+
+
+def test_a_small_drop_against_the_base_model_passes():
+    down = comparison([1.0] * 21 + [0.0] * 4, [1.0] * 22 + [0.0] * 3)
+    decision = rule.decide(BETTER, SAME, SAME, CONFIG, down)
+    assert decision.decision == rule.PROMOTE
+    assert decision.checks["base_target_within_tolerance"] is True
+
+
 def test_the_target_set_is_optional():
     decision = rule.decide(BETTER, SAME, None, CONFIG)
     assert decision.decision == rule.PROMOTE
@@ -175,6 +191,7 @@ def test_settings_default_and_are_read_from_the_environment():
         ("GATE_CONFIDENCE", "high"),
         ("GATE_REGRESSION_TOLERANCE", "-0.1"),
         ("GATE_TARGET_TOLERANCE", "1"),
+        ("GATE_BASE_TARGET_TOLERANCE", "-0.1"),
         ("GATE_MIN_HELDOUT_ITEMS", "0"),
         ("GATE_BOOTSTRAP_RESAMPLES", "10"),
     ],

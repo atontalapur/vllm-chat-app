@@ -141,11 +141,34 @@ def test_winning_on_failures_and_breaking_regression_is_recorded_as_reject(data)
 
 def test_the_baseline_is_the_promoted_adapter_when_there_is_one(data):
     conn, load = FakeConn(served="ad-old"), loader()
-    score = scorer(table("ad-new", "ad-old", (GOOD, BAD), (STEADY, STEADY)))
-    record = gate_run.gate(conn, data, settings(), CONFIG, score, load)
+    scores = table("ad-new", "ad-old", (GOOD, BAD), (STEADY, STEADY)) | {(BASE, "target"): STEADY}
+    record = gate_run.gate(conn, data, settings(), CONFIG, scorer(scores), load)
     assert (record["baseline"], record["baseline_model"]) == ("ad-old", "ad-old")
     assert load.loaded == ["ad-new", "ad-old"]
     assert conn.decisions[0][1] == "ad-old"
+
+
+def test_with_an_adapter_served_the_target_set_is_also_checked_against_the_base(data):
+    """Each run may drop a little against the last. Without this the drops add up unseen."""
+    low = [1.0] * 24 + [0.0] * 6  # down 0.1 on STEADY
+    scores = table("ad-new", "ad-old", (GOOD, BAD), (STEADY, STEADY), (low, low))
+    score = scorer(scores | {(BASE, "target"): STEADY})
+    record = gate_run.gate(FakeConn(served="ad-old"), data, settings(), CONFIG, score, loader())
+
+    assert record["decision"] == rule.REJECT
+    assert record["checks"]["target_within_tolerance"] is True
+    assert record["checks"]["base_target_within_tolerance"] is False
+    assert record["base_target"]["difference"] == -0.1
+    assert (BASE, "target") in score.calls
+    assert (BASE, "failures") not in score.calls
+    assert (data / "gate" / "ad-new" / "target-base.json").is_file()
+
+
+def test_the_base_model_is_not_scored_twice_when_it_is_the_baseline(data):
+    score = scorer(table("ad-new", BASE, (GOOD, BAD), (STEADY, STEADY)))
+    record = gate_run.gate(FakeConn(), data, settings(), CONFIG, score, loader())
+    assert score.calls.count((BASE, "target")) == 1
+    assert "base_target" not in record
 
 
 def test_both_sides_are_scored_on_every_set(data):
