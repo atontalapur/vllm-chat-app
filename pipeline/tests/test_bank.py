@@ -53,6 +53,22 @@ def test_v2_keeps_every_v1_fact_and_changes_only_the_two_corrected_ones() -> Non
     assert {i for i in v1 if v1[i] != v2[i]} == {"wb-003", "wb-005"}
 
 
+def test_v3_only_adds_wordings_to_the_v2_facts() -> None:
+    """Old prompts keep their letter, so `wb-004-b` means the same in every run."""
+    v2, v3 = (
+        {f["id"]: f for f in map(json.loads, path.read_text(encoding="utf-8").splitlines())}
+        for path in BANKS[1:3]
+    )
+
+    assert set(v2) < set(v3)
+    for key, old in v2.items():
+        assert v3[key]["prompts"][: len(old["prompts"])] == old["prompts"]
+        assert {**v3[key], "prompts": old["prompts"], "gold": old["gold"]} == old
+    # Reworded because the rubric-v2 judge does not accept the old sentence.
+    assert {k for k in v2 if v3[k]["gold"] != v2[k]["gold"]} == {"wb-005", "wb-157"}
+    assert {len(f["prompts"]) for f in v3.values()} == {5}
+
+
 def test_each_prompt_becomes_an_eval_schema_item() -> None:
     items = bank.expand(fact())
 
