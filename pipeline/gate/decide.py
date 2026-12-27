@@ -27,6 +27,14 @@ of the time and catches a true drop of 0.05 about 88% of the time. At 0.05 those
 are under 1% and 50%. Set on 2026-12-25, before run 4 and before any adapter was
 scored on the set. Runs 1 to 3 were gated at 0.05 on `worldcup-v1`.
 
+**Why the target is also held to the base model.** The baseline is the served
+adapter, so each promotion could lose 0.03 against the last and the losses
+would add up unseen. When an adapter is served, the candidate may also be at
+most `GATE_BASE_TARGET_TOLERANCE` (0.05) below the base model on the target
+set. With the same standard deviation, 0.05 rejects a candidate level with the
+base under 1% of the time, and one that is truly 0.024 below it, which is where
+run 3 measured on `worldcup-v1`, about 7%. Set on 2026-12-27, before run 4.
+
 **Too few held-out items is a rejection**, not a pass. Below
 `GATE_MIN_HELDOUT_ITEMS` the interval is too wide to mean anything.
 
@@ -52,6 +60,7 @@ class GateConfig:
     confidence: float = 0.95
     regression_tolerance: float = 0.05
     target_tolerance: float = 0.03
+    base_target_tolerance: float = 0.05
     min_heldout_items: int = 5
     resamples: int = 10_000
     seed: int = 0
@@ -71,6 +80,9 @@ class GateConfig:
             confidence=read("GATE_CONFIDENCE", float, cls.confidence),
             regression_tolerance=read("GATE_REGRESSION_TOLERANCE", float, cls.regression_tolerance),
             target_tolerance=read("GATE_TARGET_TOLERANCE", float, cls.target_tolerance),
+            base_target_tolerance=read(
+                "GATE_BASE_TARGET_TOLERANCE", float, cls.base_target_tolerance
+            ),
             min_heldout_items=read("GATE_MIN_HELDOUT_ITEMS", int, cls.min_heldout_items),
             resamples=read("GATE_BOOTSTRAP_RESAMPLES", int, cls.resamples),
             seed=read("GATE_SEED", int, cls.seed),
@@ -81,6 +93,8 @@ class GateConfig:
             raise ConfigError("GATE_REGRESSION_TOLERANCE must be at least 0 and below 1")
         if not 0 <= config.target_tolerance < 1:
             raise ConfigError("GATE_TARGET_TOLERANCE must be at least 0 and below 1")
+        if not 0 <= config.base_target_tolerance < 1:
+            raise ConfigError("GATE_BASE_TARGET_TOLERANCE must be at least 0 and below 1")
         if config.min_heldout_items < 1:
             raise ConfigError("GATE_MIN_HELDOUT_ITEMS must be at least 1")
         if config.resamples < 100:
@@ -101,9 +115,13 @@ def decide(
     regression: dict[str, Any],
     target: dict[str, Any] | None,
     config: GateConfig,
+    base_target: dict[str, Any] | None = None,
 ) -> Decision:
     """Apply the rule to comparisons from `stats.compare`. Every check runs,
-    so a rejection names everything that was wrong, not just the first."""
+    so a rejection names everything that was wrong, not just the first.
+
+    `base_target` is the candidate against the base model on the target set,
+    given only when the baseline is a served adapter."""
     checks: dict[str, bool] = {}
     failures: list[str] = []
 
@@ -122,16 +140,22 @@ def decide(
             "interval does not exclude zero"
         )
 
-    for name, comparison, tolerance in (
-        ("regression", regression, config.regression_tolerance),
-        ("target", target, config.target_tolerance),
+    for name, label, comparison, tolerance in (
+        ("regression", "regression set", regression, config.regression_tolerance),
+        ("target", "target set", target, config.target_tolerance),
+        (
+            "base_target",
+            "target set against the base model",
+            base_target,
+            config.base_target_tolerance,
+        ),
     ):
         if comparison is None:
             continue
         held = comparison["difference"] >= -tolerance
         checks[f"{name}_within_tolerance"] = held
         if not held:
-            failures.append(f"{name} set dropped by more than {tolerance}: {_change(comparison)}")
+            failures.append(f"{label} dropped by more than {tolerance}: {_change(comparison)}")
 
     if failures:
         return Decision(REJECT, "; ".join(failures), checks)

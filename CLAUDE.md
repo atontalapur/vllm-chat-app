@@ -55,7 +55,9 @@ Find the cause, offer options with a recommendation, and wait for a choice befor
   a GPU before acting on them.
 - Leave recorded results as they were. Put a correction next to them.
 - The target set is `worldcup-v2`, facts that are never trained on. The owner had a model check
-  it. It may drop by 0.03, set before run 4; regression may drop by 0.05. Never pick its questions by how a model scores on them.
+  it. It may drop by 0.03 against the served adapter and
+  by 0.05 against the base model, both set before run 4; regression may drop by 0.05. Never pick
+  its questions by how a model scores on them.
 
 ## Writing
 

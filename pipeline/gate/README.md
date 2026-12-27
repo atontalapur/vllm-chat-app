@@ -23,8 +23,12 @@ now: the promoted adapter, or the base model. Both are scored on three sets by
 | Held-out failures | `data/holdout/failures-v1.jsonl` | Improve, with the 95% interval on the difference wholly above zero |
 | Regression | `pipeline/eval/general-v2.jsonl` | Not drop by more than `GATE_REGRESSION_TOLERANCE` |
 | Target | `pipeline/eval/worldcup-v2.jsonl` | Not drop by more than `GATE_TARGET_TOLERANCE` |
+| Target, against the base model | the same | Not be more than `GATE_BASE_TARGET_TOLERANCE` below it. Checked only when the baseline is an adapter |
 
-All three must hold. A candidate that fixes the failures and breaks the regression set is
+The last one is there because each promotion could lose a little against the one before, and
+the losses would add up unseen.
+
+All of them must hold. A candidate that fixes the failures and breaks the regression set is
 rejected. So is one whose held-out mean went up but whose interval still crosses zero, and
 one gated on fewer than `GATE_MIN_HELDOUT_ITEMS` held-out items.
 
@@ -36,7 +40,8 @@ give the same interval.
 
 - One `gate_decisions` row: adapter, baseline, `promote` or `reject`, the reason in words,
   and the three comparisons as JSON.
-- `data/gate/<adapter>/`: the six score files and `decision.json`.
+- `data/gate/<adapter>/`: the score files and `decision.json`. The comparison with the base
+  model is in `decision.json` and in the reason of a rejection, not in a database column.
 
 The job exits 0 for promote and for reject. A rejection is a result. It exits 1 only when it
 could not decide, for example a set that did not score completely. Then nothing is recorded
@@ -50,6 +55,7 @@ The gate does not promote. `make promote` acts on the decision.
 |---|---|---|
 | `GATE_REGRESSION_TOLERANCE` | 0.05 | One item is 0.033 of the regression set. Reasoning in `decide.py` |
 | `GATE_TARGET_TOLERANCE` | 0.03 | Four items of the target set. Runs 1 to 3 used 0.05 on `worldcup-v1` |
+| `GATE_BASE_TARGET_TOLERANCE` | 0.05 | Largest total drop below the base model on the target set |
 | `GATE_CONFIDENCE` | 0.95 | Level of the held-out interval |
 | `GATE_MIN_HELDOUT_ITEMS` | 5 | Fewer is a rejection |
 | `GATE_REGRESSION_SET` | `pipeline/eval/general-v2.jsonl` | |

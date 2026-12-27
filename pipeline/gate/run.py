@@ -11,10 +11,12 @@ runner (pipeline/eval/run.py), with the base model as judge for both:
     regression   pipeline/eval/general-v2.jsonl   what it must not break
     target       pipeline/eval/worldcup-v2.jsonl  the domain, own tolerance
 
+When an adapter is served, the base model is scored on the target set too, so
+that small drops from one adapter to the next cannot add up unseen.
+
 The rule is in decide.py. One row goes into `gate_decisions` with the three
 comparisons and the reason, and the same goes to
-`data/gate/<adapter>/decision.json` beside the six score files it was made
-from.
+`data/gate/<adapter>/decision.json` beside the score files it was made from.
 
 **A rejection is a result, not a failure.** The job exits 0 for promote and
 for reject. It exits 1 only when it could not decide: a set that would not
@@ -113,6 +115,21 @@ def score(model: str, eval_set: Path, out: Path, settings: Settings) -> dict[str
     return result
 
 
+def _compare(
+    candidate: dict[str, Any], baseline: dict[str, Any], eval_set: Path, config: rule.GateConfig
+) -> dict[str, Any]:
+    comparison = stats.compare(
+        stats.scores(candidate),
+        stats.scores(baseline),
+        level=config.confidence,
+        resamples=config.resamples,
+        seed=config.seed,
+    )
+    comparison["set"] = str(eval_set)
+    comparison["set_sha256"] = candidate["eval_set"]["sha256"]
+    return comparison
+
+
 def gate(
     conn: Any,
     data_dir: Path,
@@ -152,19 +169,17 @@ def gate(
             candidate_model, path, out_dir / f"{name}-candidate.json", settings
         )
         baseline_run = score_fn(baseline_model, path, out_dir / f"{name}-baseline.json", settings)
-        comparison = stats.compare(
-            stats.scores(candidate_run),
-            stats.scores(baseline_run),
-            level=config.confidence,
-            resamples=config.resamples,
-            seed=config.seed,
-        )
-        comparison["set"] = str(path)
-        comparison["set_sha256"] = candidate_run["eval_set"]["sha256"]
-        comparisons[name] = comparison
+        comparisons[name] = _compare(candidate_run, baseline_run, path, config)
+        if name == "target" and baseline_adapter is not None:
+            base_run = score_fn(settings.base_model, path, out_dir / "target-base.json", settings)
+            comparisons["base_target"] = _compare(candidate_run, base_run, path, config)
 
     decision = rule.decide(
-        comparisons["heldout"], comparisons["regression"], comparisons.get("target"), config
+        comparisons["heldout"],
+        comparisons["regression"],
+        comparisons.get("target"),
+        config,
+        comparisons.get("base_target"),
     )
     reason = decision.reason
     if settings.stand_in is not None:
